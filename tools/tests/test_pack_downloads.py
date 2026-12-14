@@ -89,6 +89,22 @@ class PackDownloadsTest(unittest.TestCase):
         self.assertIn('--max-time', arguments)
         self.assertIn('--retry-max-time', arguments)
 
+    def test_maven_central_failure_retries_from_google_mirror(self):
+        tool = self.root / 'bin/curl'
+        tool.write_text('#!/usr/bin/env python3\nimport json, os, sys\n'
+                        'args = sys.argv[1:]\n'
+                        'with open(os.environ["CURL_LOG"], "a") as f: f.write(json.dumps(args) + "\\n")\n'
+                        'if "maven-central.storage-download.googleapis.com/maven2/" not in args[-1]: sys.exit(22)\n'
+                        'open(args[args.index("-o") + 1], "wb").write(open(os.environ["REMOTE"], "rb").read())\n')
+        url = 'https://repo1.maven.org/maven2/org/opencv/opencv/4.13.0/opencv-4.13.0.aar'
+        result = self.fetch(url=url)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = [json.loads(line) for line in self.log.read_text().splitlines()]
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1][-1], 'https://maven-central.storage-download.googleapis.com/maven2/'
+                                      'org/opencv/opencv/4.13.0/opencv-4.13.0.aar')
+        self.assertEqual(self.destination.read_bytes(), b'verified input')
+
     def test_connection_reset_retries_then_verifies_real_download(self):
         if not shutil.which('curl'):
             self.skipTest('curl required for transport test')
