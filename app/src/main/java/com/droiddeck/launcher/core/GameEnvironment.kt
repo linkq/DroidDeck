@@ -79,9 +79,12 @@ object GameEnvironment {
      * GTA III dies at 0042A703 when a new game starts with FEX's reduced x87 precision, as the Rockstar store copy does.
      * Blasphemous never leaves its title screen with FEX's Mono hacks: they stop FEX seeing Mono reuse a freed delegate
      * wrapper's code, so FEX runs the stale wrapper and calls Rewired's window hook without its object.
+     * The Witcher 3 hangs on its loading screen under DroidDeck-Bionic while the 14.1 layer's Sleep(0) throttle is on
+     * for DirectX 12 (WINE_SLEEP0_THROTTLE_SKIP defaults to dx7).
      */
     val knownGames: Map<String, Map<String, String?>> = mapOf(
         "12100" to mapOf("FEX_X87REDUCEDPRECISION" to "0"),
+        "292030" to mapOf("WINE_SLEEP0_THROTTLE_SKIP" to "dx7,dx12"),
         "774361" to mapOf("FEX_MONOHACKS" to "0"),
     )
 
