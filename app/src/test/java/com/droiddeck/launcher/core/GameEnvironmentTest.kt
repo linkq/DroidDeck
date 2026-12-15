@@ -40,6 +40,15 @@ class GameEnvironmentTest {
         assertEquals("STABILITY", GameEnvironment.gameFexPreset(picked, "774361"))
     }
 
+    @Test fun witcher3SkipsTheSleep0ThrottleForDirectX12() {
+        val none = GameEnvironment.Config()
+        assertEquals("dx7,dx12", GameEnvironment.effective(none, "PERFORMANCE_TSO", "292030")["WINE_SLEEP0_THROTTLE_SKIP"])
+        assertFalse(GameEnvironment.effective(none, "PERFORMANCE_TSO", "292031").containsKey("WINE_SLEEP0_THROTTLE_SKIP"))
+        assertEquals("dx7,dx12", GameEnvironment.withKnownGames(none).games["292030"]?.get("WINE_SLEEP0_THROTTLE_SKIP"))
+        val own = none.withEntries("292030", mapOf("WINE_SLEEP0_THROTTLE_SKIP" to "dx7"))
+        assertEquals("dx7", GameEnvironment.effective(own, "PERFORMANCE_TSO", "292030")["WINE_SLEEP0_THROTTLE_SKIP"])
+    }
+
     @Test fun aGamePresetKeepsTheGamesKnownFix() {
         val picked = GameEnvironment.withGameFexPreset(GameEnvironment.Config(), "12100", "PERFORMANCE")
         assertEquals("0", GameEnvironment.effective(picked, "PERFORMANCE_TSO", "12100")["FEX_X87REDUCEDPRECISION"])

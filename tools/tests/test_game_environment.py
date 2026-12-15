@@ -2333,6 +2333,20 @@ class GameEnvironmentTest(unittest.TestCase):
                 (asylum / name).touch()
             self.assertEqual(MODULE["engine_fixes"](str(asylum / "BmLauncher.exe"), []), ({}, [], []))
 
+    def test_witcher3_skips_the_sleep0_throttle_for_directx12(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp) / "The Witcher 3/bin/x64_dx12"
+            game.mkdir(parents=True)
+            (game / "witcher3.exe").touch()
+            env, extra, notes = MODULE["engine_fixes"](str(game / "witcher3.exe"), [], "292030")
+            self.assertEqual((env, extra), ({"WINE_SLEEP0_THROTTLE_SKIP": "dx7,dx12"}, []))
+            self.assertTrue(notes)
+            config = {"version": 1, "shared": {"WINE_SLEEP0_THROTTLE_SKIP": "dx7"}}
+            self.assertEqual(MODULE["apply_config"]({}, config, "292030", env)["WINE_SLEEP0_THROTTLE_SKIP"], "dx7,dx12")
+            config["games"] = {"292030": {"WINE_SLEEP0_THROTTLE_SKIP": "dx7"}}
+            self.assertEqual(MODULE["apply_config"]({}, config, "292030", env)["WINE_SLEEP0_THROTTLE_SKIP"], "dx7")
+            self.assertEqual(MODULE["engine_fixes"](str(Path(tmp) / "Other" / "game.exe"), [], "1"), ({}, [], []))
+
     def test_playstation_pc_sdk_games_get_full_x87_precision_over_the_preset(self):
         with tempfile.TemporaryDirectory() as tmp:
             unreal = Path(tmp) / "StellarBlade"
