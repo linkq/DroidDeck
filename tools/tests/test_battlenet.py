@@ -1526,6 +1526,15 @@ class AgentTest(Temp):
         self.assertIn('var patch = zone == "cn" ? "cn.patch.battlenet.com.cn" : zone + ".patch.battle.net";', script)
         self.assertIn("+ patch + ':1119/'", script)
 
+    def test_the_driver_maps_chinese_installs_to_their_own_uid_product_and_locale(self):
+        script = BNET["AGENT_SCRIPT"]
+        self.assertIn('var CHINA = {osi: "osic", s2: "s2_cn", anbs: "anbs_cn", diablo3: "d3cn"};', script)
+        self.assertIn('var CHINA_PRODUCT = {osi: "osic", s2: "s2c", diablo3: "d3cn"};', script)
+        self.assertIn('if (form.indexOf(\'"\' + lang + \'"\') < 0) lang = zone == "cn" ? "zhCN" : "enUS";', script)
+        self.assertIn('country = "CHN";', script)
+        self.assertIn('region = "CN";', script)
+        self.assertIn('save(".uid", uid);', script)
+
 
 class AgentJobTest(Harness):
     def setUp(self):
@@ -1633,6 +1642,18 @@ class AgentJobTest(Harness):
         self.assertEqual(BNET["agent_job"](self.root, "update", "gryphon", poll=0), 0)
         self.assertIn("agent-serve", self.started[0])
         self.assertEqual(json.loads(self.lines[-1][1])["version"], "2")
+
+    def test_the_effective_uid_is_reported_for_cancelling_a_china_install(self):
+        self.install()
+        folder = str(self.tmp / "Games/Battle.net/Diablo III")
+        self.files = {
+            ".uid": "d3cn",
+            ".json": json.dumps({"progress": 1.0}),
+            ".game": json.dumps({"installed": True, "playable": True, "install_dir": "Z:" + folder, "local_version": "2"}),
+        }
+        self.assertEqual(BNET["agent_job"](self.root, "install", "diablo3", "d3cn", folder, "zhCN", "CHN", "CN", poll=0), 0)
+        self.assertIn(("UID", "d3cn"), self.lines)
+        self.assertEqual(json.loads(self.lines[-1][1]).get("uid"), "d3cn")
 
     def test_a_game_left_unplayable_is_not_reported_as_done(self):
         self.install()

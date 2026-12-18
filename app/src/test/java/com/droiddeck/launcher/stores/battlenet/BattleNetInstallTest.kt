@@ -69,7 +69,16 @@ class BattleNetInstallTest {
         assertTrue(BattleNetInstall.headless(CatalogItem(Store.BATTLENET, "gryphon", "Warcraft Rumble", null)))
         assertEquals("hsb", BattleNetInstall.product("hs_beta"))
         assertEquals("d3", BattleNetInstall.product("diablo3_enus"))
-        assertFalse(BattleNetInstall.headless(CatalogItem(Store.BATTLENET, "d3cn", "Diablo III", null)))
+        assertEquals("d3cn", BattleNetInstall.product("d3cn"))
+        assertEquals("osic", BattleNetInstall.product("osic"))
+        assertEquals("s2c", BattleNetInstall.product("s2_cn"))
+        assertEquals("anbs", BattleNetInstall.product("anbs_cn"))
+        assertEquals("d3cn", BattleNetInstall.product("diablo3", "cn"))
+        assertEquals("osic", BattleNetInstall.product("osi", "cn"))
+        assertEquals("s2c", BattleNetInstall.product("s2", "cn"))
+        assertEquals("anbs", BattleNetInstall.product("anbs", "cn"))
+        assertEquals("d3", BattleNetInstall.product("diablo3", "us"))
+        assertTrue(BattleNetInstall.headless(CatalogItem(Store.BATTLENET, "d3cn", "Diablo III", null)))
         assertFalse(BattleNetInstall.headless(CatalogItem(Store.EPIC, "gryphon", "Warcraft Rumble", null)))
     }
 
@@ -78,9 +87,27 @@ class BattleNetInstallTest {
         try {
             BattleNetInstall.check("gryphon", folder, false)
             BattleNetInstall.checks.submit {}.get()
-            assertFalse(synchronized(BattleNetInstall.checkedAt) { "gryphon" in BattleNetInstall.checkedAt })
+            assertFalse(synchronized(BattleNetInstall.checkedAt) {
+                BattleNetInstall.updateKey("gryphon", folder) in BattleNetInstall.checkedAt
+            })
         } finally {
             folder.deleteRecursively()
+        }
+    }
+
+    @Test fun updateStateIsSeparateForEachInstallFolder() {
+        val one = Files.createTempDirectory("bnet-one").toFile()
+        val two = Files.createTempDirectory("bnet-two").toFile()
+        try {
+            val first = BattleNetInstall.updateKey("diablo3", one)
+            val second = BattleNetInstall.updateKey("diablo3", two)
+            assertFalse(first == second)
+            BattleNetInstall.updates[first] = true
+            assertNull(BattleNetInstall.updates[second])
+            BattleNetInstall.updates.remove(first)
+        } finally {
+            one.deleteRecursively()
+            two.deleteRecursively()
         }
     }
 

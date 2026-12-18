@@ -60,11 +60,14 @@ impl Request {
             return Err("The install request names no folder".into());
         }
         let region = text("region").to_ascii_lowercase();
+        let region = if region.is_empty() { "us".to_string() } else { region };
+        let locale = Some(text("locale")).filter(|l| l.len() == 4)
+            .unwrap_or_else(|| if region == "cn" { "zhCN".into() } else { "enUS".into() });
         Ok(Request {
             uid: Some(text("uid")).filter(|u| !u.is_empty()).unwrap_or_else(|| product.clone()),
             product,
-            region: if region.is_empty() { "us".into() } else { region },
-            locale: Some(text("locale")).filter(|l| l.len() == 4).unwrap_or_else(|| "enUS".into()),
+            region,
+            locale,
             game_dir: PathBuf::from(dir),
             max_workers: v.get("maxWorkers").and_then(Value::as_u64).unwrap_or(16).clamp(1, 64) as usize,
             process_workers: v.get("processWorkers").and_then(Value::as_u64).unwrap_or(2).clamp(1, 16) as usize,
@@ -735,6 +738,18 @@ fn locate(items: &mut [Item], loose: &mut [Loose], archives: &[String], index_di
     Ok(())
 }
 
+fn pick_locale(region: &str, requested: &str, offered: &[String]) -> String {
+    if offered.is_empty() || offered.iter().any(|l| l == requested) {
+        return requested.to_string();
+    }
+    let preferred = if region == "cn" { "zhCN" } else { "enUS" };
+    if offered.iter().any(|l| l == preferred) {
+        preferred.to_string()
+    } else {
+        offered.first().cloned().unwrap_or_else(|| "enUS".to_string())
+    }
+}
+
 pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finished, Stop> {
     let started = Instant::now();
     ev.status("Asking Blizzard for the build…");
@@ -744,7 +759,7 @@ pub fn run(req: &Request, cancel: &AtomicBool, ev: &dyn Events) -> Result<Finish
     if !offered && req.keep_locale {
         return Err(Stop::Failed(format!("The installed language {} is not offered by this build", req.locale)));
     }
-    let locale = if offered { req.locale.clone() } else { "enUS".to_string() };
+    let locale = pick_locale(&req.region, &req.locale, &layout.locales);
     let tags = layout.tag_string(&req.region, &locale);
     ev.log(&format!(
         "{} version={} build={} tags=\"{tags}\" containerless={}",
@@ -1242,5 +1257,16 @@ mod tests {
         assert!(safe_relative("../x").is_none());
         assert!(safe_relative("C:/x").is_none());
         assert_eq!(safe_relative("a//b/./c").unwrap(), PathBuf::from("a/b/c"));
+    }
+
+    #[test]
+    fn a_locale_not_offered_falls_back_to_chinese_on_the_china_branch() {
+        let offered = vec!["enUS".to_string(), "zhCN".to_string()];
+        assert_eq!(pick_locale("us", "deDE", &offered), "enUS");
+        assert_eq!(pick_locale("cn", "enUS", &offered), "enUS");
+        assert_eq!(pick_locale("cn", "deDE", &offered), "zhCN");
+        assert_eq!(pick_locale("cn", "deDE", &[]), "deDE");
+        let only_en = vec!["enUS".to_string()];
+        assert_eq!(pick_locale("cn", "deDE", &only_en), "enUS");
     }
 }

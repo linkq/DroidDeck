@@ -126,6 +126,29 @@ class BattleNetTest {
         assertNull(BattleNet.title("osi_beta"))
     }
 
+    @Test fun chinaAliasesKeepTheStoreTitleWithTheChinaCodeAndProduct() {
+        val d3cn = BattleNet.title("d3cn")!!
+        assertEquals("diablo3", d3cn.uid)
+        assertEquals("D3CN", d3cn.code)
+        assertEquals("d3cn", d3cn.product)
+        val d3 = BattleNet.title("diablo3")!!
+        assertEquals("D3CN", BattleNet.identity(d3, "cn").code)
+        assertEquals("d3cn", BattleNet.identity(d3, "cn").product)
+        assertEquals("D3", BattleNet.identity(d3, "us").code)
+        assertEquals("d3", BattleNet.identity(d3, "us").product)
+        assertEquals("osic", BattleNet.identity(BattleNet.title("osi")!!, "cn").product)
+        assertEquals("s2c", BattleNet.identity(BattleNet.title("s2")!!, "cn").product)
+        assertEquals("anbs", BattleNet.identity(BattleNet.title("anbs")!!, "cn").product)
+        assertEquals("d3cn", BattleNet.installUid(d3, "cn"))
+        assertEquals("osic", BattleNet.installUid(BattleNet.title("osi")!!, "cn"))
+        assertEquals("s2_cn", BattleNet.installUid(BattleNet.title("s2")!!, "cn"))
+        assertEquals("anbs_cn", BattleNet.installUid(BattleNet.title("anbs")!!, "cn"))
+        assertEquals("diablo3", BattleNet.installUid(d3, "us"))
+        assertTrue(BattleNet.sameTitle("d3cn", "diablo3"))
+        assertFalse(BattleNet.sameTitle("d3cn", "s2"))
+        assertFalse(BattleNet.STORE.any { it.uid == "d3cn" })
+    }
+
     @Test fun theUninstallEntriesOfBattleNetsGamesAreRead() {
         val entries = BattleNet.uninstallEntries(REGISTRY.lineSequence())
         assertEquals(listOf(

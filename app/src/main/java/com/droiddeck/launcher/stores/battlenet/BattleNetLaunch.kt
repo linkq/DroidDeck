@@ -49,13 +49,18 @@ object BattleNetLaunch {
         val title = BattleNet.title(id) ?: return JSONObject().put("ok", false).put("reason", "unknown-game")
         val user = request.optString("user").takeIf { USER.matches(it) } ?: "steamuser"
         val account = BattleNetAuth.account(app) ?: return JSONObject().put("ok", false).put("reason", "signed-out")
-        val ticket = BattleNetAuth.launchTicket(account, title.code) ?: return JSONObject().put("ok", false).put("reason", "no-ticket")
-        val locale = request.optString("locale").takeIf { it.matches(Regex("^[a-z]{2}[A-Z]{2}$")) } ?: BattleNetInstall.localeTag(app)
-        val country = account.country.ifEmpty { BattleNetInstall.country(Locale.getDefault()).first }
+        val branch = request.optString("region").lowercase(Locale.ROOT)
+        val region = branch.takeIf { it in setOf("us", "eu", "kr", "cn") }
+            ?: account.region.ifEmpty { BattleNetAuth.defaultRegion() }
+        val game = BattleNet.identity(title, region)
+        val ticket = BattleNetAuth.launchTicket(account, game.code) ?: return JSONObject().put("ok", false).put("reason", "no-ticket")
+        val locale = request.optString("locale").takeIf { it.matches(Regex("^[a-z]{2}[A-Z]{2}$")) }
+            ?: if (region == "cn") "zhCN" else BattleNetInstall.localeTag(app)
+        val country = account.country.ifEmpty { if (region == "cn") "CHN" else BattleNetInstall.country(Locale.getDefault()).first }
         val values = values(ticket, account.email, country, locale, user, System.currentTimeMillis() / 1000)
-        val own = if (title.code in account.tickets) "its own ticket" else "no ticket of its own yet, the newest kept"
-        com.droiddeck.launcher.stores.StoresState.logLine("battlenet: launch options for ${title.code} ready (${values.length()} values, $own)")
-        return JSONObject().put("ok", true).put("code", title.code).put("values", values).put("keys", appKey(values))
+        val own = if (game.code in account.tickets) "its own ticket" else "no ticket of its own yet, the newest kept"
+        com.droiddeck.launcher.stores.StoresState.logLine("battlenet: launch options for ${game.code} ready (${values.length()} values, $own)")
+        return JSONObject().put("ok", true).put("code", game.code).put("values", values).put("keys", appKey(values))
     }
 
     /**

@@ -32,6 +32,7 @@ object BattleNetInstall {
     internal const val STATE = "BNET_STATE "
     internal const val DONE = "BNET_DONE "
     internal const val ERROR = "BNET_ERROR "
+    internal const val UID = "BNET_UID "
     private const val CN = "cn"
     internal const val BUILD_INFO = ".build.info"
     private const val CHECK_AGAIN_MS = 30 * 60_000L
@@ -52,7 +53,12 @@ object BattleNetInstall {
 
     val updates = mutableStateMapOf<String, Boolean>()
 
+    fun updateKey(id: String, folder: File?): String = "$id@${folder?.absolutePath ?: ""}"
+
     fun product(id: String): String? = BattleNet.title(id)?.product
+
+    internal fun product(id: String, region: String): String? =
+        BattleNet.title(id)?.let { BattleNet.identity(it, region).product }
 
     fun headless(item: CatalogItem): Boolean = item.store == Store.BATTLENET && product(item.id) != null
 
@@ -160,9 +166,16 @@ object BattleNetInstall {
             return
         }
         Thread({
-            val item = updateItem(game, installUid(app, game))
-            game.folder.parentFile?.parentFile?.let { com.droiddeck.launcher.stores.download.SavedQueue.remember(app, item, it) }
-            enqueue(app, item, game.folder, update = true)
+            val uid = installUid(app, game)
+            if (uid == null) {
+                Log.w(TAG, "no Battle.net install matches ${game.folder}")
+                StoresState.logLine("Battle.net: no registration matches ${game.folder.name}; update it from Battle.net")
+                StoresState.post { updates.remove(updateKey(game.sidecar.id, game.folder)) }
+            } else {
+                val item = updateItem(game, uid)
+                game.folder.parentFile?.parentFile?.let { com.droiddeck.launcher.stores.download.SavedQueue.remember(app, item, it) }
+                enqueue(app, item, game.folder, update = true)
+            }
         }, "battlenet-update").start()
     }
 
@@ -182,12 +195,18 @@ object BattleNetInstall {
     internal const val UPDATE_FOLDER = "updateFolder"
     internal const val STALLED = "stalled"
 
-    internal fun installUid(context: Context, game: InstalledStoreGame): String =
-        runCatching { BattleNet.games(context).firstOrNull { it.uid == game.sidecar.id }?.installUid }.getOrNull() ?: game.sidecar.id
+    internal fun installUid(context: Context, game: InstalledStoreGame): String? {
+        val games = runCatching { BattleNet.games(context) }.getOrNull() ?: return null
+        val folder = game.folder.absolutePath
+        return games.firstOrNull {
+            it.folder.absolutePath == folder && BattleNet.sameTitle(it.uid, game.sidecar.id)
+        }?.installUid
+    }
 
     fun uninstall(context: Context, game: InstalledStoreGame): Boolean {
         if (product(game.sidecar.id) == null || !BattleNet.installed(context)) return false
-        val done = agentUninstall(context, installUid(context, game))
+        val uid = installUid(context, game) ?: return false
+        val done = agentUninstall(context, uid)
         if (done) StoresState.post { StoresState.notifyLibraryChanged(context.applicationContext) }
         return done
     }
@@ -242,22 +261,30 @@ object BattleNetInstall {
     fun checkUpdate(context: Context, game: InstalledStoreGame, force: Boolean = false) = check(game.sidecar.id, game.folder, force)
 
     internal fun check(id: String, folder: File, force: Boolean) {
-        val product = product(id) ?: return
+        val title = BattleNet.title(id) ?: return
+        val key = updateKey(id, folder)
         val now = System.currentTimeMillis()
         synchronized(checkedAt) {
-            if (!force && now - (checkedAt[id] ?: 0L) < CHECK_AGAIN_MS) return
-            checkedAt[id] = now
+            if (!force && now - (checkedAt[key] ?: 0L) < CHECK_AGAIN_MS) return
+            checkedAt[key] = now
         }
-        fun retryLater() = synchronized(checkedAt) { if (checkedAt[id] == now) checkedAt.remove(id) }
+        fun retryLater() {
+            synchronized(checkedAt) { if (checkedAt[key] == now) checkedAt.remove(key) }
+            StoresState.post { updates.remove(key) }
+        }
         checks.execute {
             val local = runCatching { buildKey(File(folder, BUILD_INFO).readText()) }.getOrNull()
                 ?: return@execute retryLater()
-            val latest = runCatching { latestBuild(fetch(versionsUrl(local.first, product)), local.first) }
-                .onFailure { Log.w(TAG, "versions of $product: ${it.javaClass.simpleName}") }.getOrNull()
+            val served = BattleNet.identity(title, local.first).product ?: return@execute retryLater()
+            val latest = runCatching { latestBuild(fetch(versionsUrl(local.first, served)), local.first) }
+                .onFailure { Log.w(TAG, "versions of $served: ${it.javaClass.simpleName}") }.getOrNull()
                 ?: return@execute retryLater()
-            val behind = latest != local.second
+            val current = runCatching { buildKey(File(folder, BUILD_INFO).readText()) }.getOrNull()
+                ?: return@execute retryLater()
+            if (current != local) return@execute retryLater()
+            val behind = latest != current.second
             Log.i(TAG, "$id: ${if (behind) "update available" else "up to date"}")
-            StoresState.post { if (behind) updates[id] = true else updates.remove(id) }
+            StoresState.post { if (behind) updates[key] = true else updates.remove(key) }
         }
     }
 
@@ -309,6 +336,7 @@ internal class BattleNetInstaller(
     private val cancelled = AtomicBoolean(false)
     private val started = AtomicBoolean(false)
     private val ended = java.util.concurrent.CountDownLatch(1)
+    @Volatile private var effectiveUid: String? = null
     private var before = 0L
     private var kept = -1L
 
@@ -325,14 +353,17 @@ internal class BattleNetInstaller(
         before = DownloadQueue.entry(handle.key)?.bytesTotal ?: 0L
         handle.stage(DownloadStage.MANIFEST, app.getString(R.string.bnet_dl_starting))
         if (!BattleNet.installed(app)) throw IllegalStateException(app.getString(R.string.bnet_dl_client_first))
-        val title = BattleNet.title(item.id)
-        val product = title?.product ?: throw IllegalStateException(app.getString(R.string.bnet_dl_failed, item.id))
-        val uid = item.extra[BattleNetInstall.INSTALL_UID] ?: title.uid
+        val title = BattleNet.title(item.id) ?: throw IllegalStateException(app.getString(R.string.bnet_dl_failed, item.id))
+        val zone = BattleNetAuth.account(app)?.region ?: BattleNetAuth.signInRegion(app)
+        val product = BattleNet.identity(title, zone).product ?: throw IllegalStateException(app.getString(R.string.bnet_dl_failed, item.id))
+        val uid = item.extra[BattleNetInstall.INSTALL_UID] ?: BattleNet.installUid(title, zone)
+        effectiveUid = uid
         if (!update) folder.mkdirs()
         val guest = AddedGames.guestPath(app, folder) ?: throw IllegalStateException(app.getString(R.string.bnet_dl_failed, folder.path))
-        val (country, region) = BattleNetInstall.country(Locale.getDefault())
+        val (country, region) = if (zone == "cn") "CHN" to "CN" else BattleNetInstall.country(Locale.getDefault())
+        val locale = if (zone == "cn") "zhCN" else BattleNetInstall.localeTag(app)
         val args = if (update) listOf("agent-update", uid)
-        else listOf("agent-install", uid, product, guest, BattleNetInstall.localeTag(app), country, region)
+        else listOf("agent-install", uid, product, guest, locale, country, region)
         var done: JSONObject? = null
         var reason: String? = null
         val code = BattleNetInstall.run(app, args, cancelled) { line ->
@@ -342,7 +373,11 @@ internal class BattleNetInstaller(
                 line == BattleNetInstall.STATE + "waiting" -> handle.stage(DownloadStage.MANIFEST, app.getString(R.string.bnet_dl_waiting))
                 line == BattleNetInstall.STATE + "queued" -> handle.stage(DownloadStage.MANIFEST, app.getString(R.string.bnet_dl_queued))
                 line == BattleNetInstall.STATE + "starting" -> handle.stage(DownloadStage.MANIFEST, app.getString(R.string.bnet_dl_starting))
-                line.startsWith(BattleNetInstall.DONE) -> done = runCatching { JSONObject(line.removePrefix(BattleNetInstall.DONE)) }.getOrNull()
+                line.startsWith(BattleNetInstall.UID) -> effectiveUid = line.removePrefix(BattleNetInstall.UID).trim().takeIf { it.isNotEmpty() }
+                line.startsWith(BattleNetInstall.DONE) -> {
+                    done = runCatching { JSONObject(line.removePrefix(BattleNetInstall.DONE)) }.getOrNull()
+                    done?.optString("uid")?.takeIf { it.isNotEmpty() }?.let { effectiveUid = it }
+                }
                 line.startsWith(BattleNetInstall.ERROR) -> reason = line.removePrefix(BattleNetInstall.ERROR)
             }
         }
@@ -350,7 +385,7 @@ internal class BattleNetInstaller(
         if (done == null) throw IllegalStateException(BattleNetInstall.failure(app, reason, code))
         handle.log("Battle.net: ${item.title} ${if (update) "updated" else "installed"} ${done?.optString("version").orEmpty()}".trimEnd())
         StoresState.post {
-            BattleNetInstall.updates.remove(item.id)
+            BattleNetInstall.updates.remove(BattleNetInstall.updateKey(item.id, folder))
             StoresState.notifyLibraryChanged(app)
         }
         BattleNetInstall.check(item.id, folder, force = true)
@@ -373,12 +408,13 @@ internal class BattleNetInstaller(
     override fun cancel(deleteFiles: Boolean) {
         cancelled.set(true)
         if (!deleteFiles || update) return
-        val uid = item.extra[BattleNetInstall.INSTALL_UID] ?: BattleNet.title(item.id)?.uid ?: return
         Thread({
-            if (started.get() && !ended.await(END_WAIT_S, TimeUnit.SECONDS)) Log.w("BattleNetInstall", "the cancelled install of $uid is still stopping")
-            val gone = BattleNetInstall.agentUninstall(app, uid)
+            if (started.get() && !ended.await(END_WAIT_S, TimeUnit.SECONDS)) Log.w("BattleNetInstall", "the cancelled install of ${item.id} is still stopping")
+            val recorded = item.extra[BattleNetInstall.INSTALL_UID] ?: effectiveUid
+            if (recorded == null) Log.w("BattleNetInstall", "cancelled install of ${item.id}: the driver did not report a uid; the registration is left for Battle.net")
+            val gone = recorded != null && BattleNetInstall.agentUninstall(app, recorded)
             if (folder.isDirectory && (gone || folder.list().isNullOrEmpty())) com.droiddeck.launcher.core.FileUtils.delete(folder)
-            Log.i("BattleNetInstall", "cancelled install of $uid: ${if (gone) "removed" else "left for Battle.net to remove"}")
+            Log.i("BattleNetInstall", "cancelled install of ${item.id}: ${if (gone) "removed" else "left for Battle.net to remove"}")
         }, "battlenet-cancel").start()
     }
 }

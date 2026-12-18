@@ -169,14 +169,22 @@ object BattleNetBackend : StoreBackend {
     /** Whether a game installed by the store engine still needs its own ticket. */
     fun needsTicket(context: Context, game: InstalledStoreGame): Boolean {
         if (game.sidecar.extra[BattleNetDownload.PRODUCT].isNullOrEmpty()) return false
-        val code = BattleNet.title(game.sidecar.id)?.code ?: return false
-        val account = BattleNetAuth.account(context) ?: return true
+        val account = BattleNetAuth.account(context)
+        val code = ticketCode(context, game) ?: return false
+        if (account == null) return true
         return code !in account.tickets
     }
 
     fun signInFor(context: Context, game: InstalledStoreGame) {
-        val code = BattleNet.title(game.sidecar.id)?.code ?: return
+        val code = ticketCode(context, game) ?: return
         open(context, code)
+    }
+
+    private fun ticketCode(context: Context, game: InstalledStoreGame): String? {
+        val branch = game.sidecar.extra[BattleNetDownload.REGION]?.lowercase()
+        val region = branch?.takeIf { it in setOf("us", "eu", "kr", "cn") }
+            ?: BattleNetAuth.account(context)?.region ?: BattleNetAuth.signInRegion(context)
+        return BattleNet.title(game.sidecar.id)?.let { BattleNet.identity(it, region).code }
     }
 
     override fun signIn(context: Context) {
@@ -185,7 +193,7 @@ object BattleNetBackend : StoreBackend {
     }
 
     private fun open(context: Context, code: String?) {
-        val region = BattleNetAuth.account(context)?.region ?: BattleNetAuth.defaultRegion()
+        val region = BattleNetAuth.account(context)?.region ?: BattleNetAuth.signInRegion(context)
         context.startActivity(
             android.content.Intent(context, com.droiddeck.launcher.stores.StoreLoginActivity::class.java)
                 .putExtra(com.droiddeck.launcher.stores.StoreLoginActivity.EXTRA_STORE, store.id)
@@ -271,7 +279,7 @@ object BattleNetBackend : StoreBackend {
             // The one rule for hiding the Agent's entry and for publishing the engine's: a finished
             // or updating record of this game. A record of an install that never finished hides nothing.
             StoreGameSidecar.read(folder)?.takeIf {
-                it.store == store && BattleNet.title(it.id)?.code == game.title.code && (it.isInstalled || it.state == StoreGameSidecar.STATE_UPDATING)
+                it.store == store && BattleNet.sameTitle(it.id, game.uid) && (it.isInstalled || it.state == StoreGameSidecar.STATE_UPDATING)
             }?.let { it to folder }
         }
 
@@ -327,9 +335,9 @@ object BattleNetBackend : StoreBackend {
 
     /** The one rule for who owns a folder: the engine does when it holds a finished or updating record of this store; anything else is the Agent's. */
     internal fun engineOwned(folder: File, gameId: String): Boolean {
-        val code = BattleNet.title(gameId)?.code ?: return false
+        BattleNet.title(gameId) ?: return false
         return StoreGameSidecar.read(folder)?.let {
-            it.store == store && BattleNet.title(it.id)?.code == code && (it.isInstalled || it.state == StoreGameSidecar.STATE_UPDATING)
+            it.store == store && BattleNet.sameTitle(it.id, gameId) && (it.isInstalled || it.state == StoreGameSidecar.STATE_UPDATING)
         } == true
     }
 

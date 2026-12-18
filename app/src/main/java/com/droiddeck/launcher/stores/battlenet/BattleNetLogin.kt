@@ -11,7 +11,7 @@ import com.droiddeck.launcher.stores.StoreLoginActivity
  * form.
  */
 internal class BattleNetLogin(private val region: String, override val userAgent: String) : StoreLoginActivity.Flow {
-    override val startUrl: String get() = BattleNetLibrary.START
+    override val startUrl: String get() = BattleNetAuth.accountPageUrl(region)
 
     private var handedOff = false
 

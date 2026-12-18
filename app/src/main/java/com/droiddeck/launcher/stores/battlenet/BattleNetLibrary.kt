@@ -21,8 +21,6 @@ import java.util.concurrent.atomic.AtomicReference
  * page's API then answers requests made from inside the page.
  */
 object BattleNetLibrary {
-    const val START = "https://account.battle.net/oauth2/authorization/account-settings"
-
     /**
      * Whether a page is the account page itself, past its OAuth hops and its login form. The bare
      * root counts only with [root]: the sign-in is through by then, but its API still answers as
@@ -31,7 +29,7 @@ object BattleNetLibrary {
     fun onAccountPage(url: String?, root: Boolean = false): Boolean {
         val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return false
         val path = uri.path.orEmpty()
-        return uri.host == "account.battle.net" && (root || path.length > 1) && !path.startsWith("/oauth2") &&
+        return BattleNetAuth.isAccountPageHost(uri.host) && (root || path.length > 1) && !path.startsWith("/oauth2") &&
             !path.startsWith("/callback") && !path.contains("/login")
     }
 
@@ -98,7 +96,8 @@ object BattleNetLibrary {
     fun account(context: Context, force: Boolean = false): Account? {
         if (!force) current(context, FRESH_MS)?.let { return it }
         val generation = BattleNetAuth.generation
-        val body = read(context.applicationContext) ?: return null
+        val region = BattleNetAuth.account(context)?.region ?: BattleNetAuth.signInRegion(context)
+        val body = read(context.applicationContext, region) ?: return null
         if (generation != BattleNetAuth.generation) return null
         val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
         if (!json.optBoolean("authenticated")) {
@@ -131,18 +130,42 @@ object BattleNetLibrary {
     private fun names(list: JSONArray?): List<String> =
         (0 until (list?.length() ?: 0)).mapNotNull { list?.optJSONObject(it)?.optString("localizedGameName")?.takeIf { n -> n.isNotBlank() } }
 
-    /** Names the account pages use that differ from the title's. */
-    private val ALIASES = mapOf("pro" to listOf("overwatch"))
+    /** Names the account pages use that differ from the title's, including China's and Taiwan's localized names. */
+    private val ALIASES = mapOf(
+        "wow" to listOf("魔兽世界", "魔獸世界"),
+        "wow_classic" to listOf("魔兽世界：经典怀旧服", "魔獸世界：經典懷舊服", "魔兽世界（经典怀旧服）"),
+        "wow_classic_era" to listOf("魔兽世界：经典旧世", "魔獸世界：經典舊世"),
+        "wow_anniversary" to listOf("魔兽世界：周年纪念版", "魔獸世界：週年紀念版"),
+        "pro" to listOf("overwatch", "守望先锋", "鬥陣特攻", "守望先锋2", "鬥陣特攻2"),
+        "d3" to listOf("暗黑破坏神III", "暗黑破壞神III", "暗黑破坏神3"),
+        "osi" to listOf("暗黑破坏神II：狱火重生", "暗黑破壞神II：獄火重生", "暗黑破坏神2：重制版", "暗黑破坏神II：重制版"),
+        "anbs" to listOf("暗黑破坏神：不朽", "暗黑破壞神：不朽"),
+        "fenris" to listOf("暗黑破坏神IV", "暗黑破壞神IV", "暗黑破坏神4"),
+        "s2" to listOf("星际争霸II", "星海爭霸II", "星际争霸2"),
+        "s1" to listOf("星际争霸：重制版", "星海爭霸：高畫質重製版", "星际争霸", "星海爭霸"),
+        "hsb" to listOf("炉石传说", "爐石戰記"),
+        "hero" to listOf("风暴英雄", "暴雪英霸"),
+        "w3" to listOf("魔兽争霸III：重制版", "魔獸爭霸III：淬鍊重生", "魔兽争霸3：重制版"),
+        "gryphon" to listOf("魔兽大作战", "魔獸兵團"),
+        "drtl" to listOf("暗黑破坏神", "暗黑破壞神"),
+        "w1r" to listOf("魔兽争霸：重制版", "魔獸爭霸：重製版"),
+        "w2r" to listOf("魔兽争霸II：重制版", "魔獸爭霸II：重製版"),
+    )
+
+    private fun normalize(name: String): String = name.lowercase()
+        .replace("®", "").replace("™", "").replace("©", "")
+        .replace('：', ':').replace('（', '(').replace('）', ')')
+        .replace(Regex("\\s+"), "")
 
     private fun matches(title: BattleNet.Title, name: String): Boolean {
-        val have = name.lowercase().replace("®", "").replace("™", "").trim()
-        return (listOf(title.name.lowercase()) + ALIASES[title.product].orEmpty()).any { want ->
-            have == want || have.startsWith("$want:") || have.startsWith("$want (")
+        val have = normalize(name)
+        return (listOf(title.name) + ALIASES[title.product].orEmpty()).map(::normalize).any { want ->
+            have == want || have.startsWith("$want:") || have.startsWith("$want(")
         }
     }
 
     /** Every game the account can own, whatever the storefront lists: its Classic entitlement is not a storefront card. */
-    private val OWNABLE get() = BattleNet.TITLES.distinctBy { it.code }.filter { it.uid != "d3cn" }
+    private val OWNABLE get() = BattleNet.TITLES.distinctBy { it.code }
 
     internal fun titles(names: List<String>): List<BattleNet.Title> {
         val owned = OWNABLE.filter { it.product != null }
@@ -156,8 +179,8 @@ object BattleNetLibrary {
     }
 
     private fun exactly(title: BattleNet.Title, name: String): Boolean {
-        val have = name.lowercase().replace("®", "").replace("™", "").trim()
-        return (listOf(title.name.lowercase()) + ALIASES[title.product].orEmpty()).any { have == it }
+        val have = normalize(name)
+        return (listOf(title.name) + ALIASES[title.product].orEmpty()).map(::normalize).any { have == it }
     }
 
     internal fun titles(body: String): List<BattleNet.Title> {
@@ -166,7 +189,7 @@ object BattleNetLibrary {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun read(app: Context): String? {
+    private fun read(app: Context, region: String): String? {
         val main = Handler(Looper.getMainLooper())
         val result = AtomicReference<String?>(null)
         val done = CountDownLatch(1)
@@ -203,7 +226,7 @@ object BattleNetLibrary {
                         else main.postDelayed({ settle(v, left - 1) }, READ_EVERY_MS)
                     }
                 }
-                web.loadUrl(START)
+                web.loadUrl(BattleNetAuth.accountPageUrl(region))
             }.onFailure {
                 StoresState.logLine("battlenet: account page not opened (${it.javaClass.simpleName})")
                 done.countDown()

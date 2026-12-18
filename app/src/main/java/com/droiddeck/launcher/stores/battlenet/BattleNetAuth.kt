@@ -30,6 +30,13 @@ object BattleNetAuth {
      */
     fun host(region: String): String = if (region == "cn") "account.battlenet.com.cn" else "$region.battle.net"
 
+    /** The account pages' OAuth entry. China's accounts live on its own site, not the global one. */
+    fun accountPageUrl(region: String): String =
+        "https://${if (region == "cn") "account.battlenet.com.cn" else "account.battle.net"}/oauth2/authorization/account-settings"
+
+    /** Whether [host] is an account pages host: the global site or its China counterpart. */
+    fun isAccountPageHost(host: String?): Boolean = host == "account.battle.net" || host == "account.battlenet.com.cn"
+
     fun loginUrl(region: String, code: String): String =
         "https://${host(region)}/login/${if (region == "cn") "zh" else "en"}/?externalChallenge=login&app=${Uri.encode(code)}"
 
@@ -38,6 +45,22 @@ object BattleNetAuth {
         "KR", "TW", "HK", "MO" -> "kr"
         in EU -> "eu"
         else -> "us"
+    }
+
+    private val REGIONS = setOf("us", "eu", "kr", "cn")
+    private const val PREFS = "droiddeck_battlenet"
+    private const val SIGN_IN_REGION = "sign_in_region"
+
+    /** The region chosen for the next sign-in, or the device's region before the first choice. */
+    fun signInRegion(context: Context): String {
+        val saved = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(SIGN_IN_REGION, null)
+        return saved?.takeIf { it in REGIONS } ?: defaultRegion()
+    }
+
+    fun setSignInRegion(context: Context, region: String) {
+        val value = region.lowercase(Locale.ROOT)
+        if (value !in REGIONS) return
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(SIGN_IN_REGION, value).apply()
     }
 
     /** The one endpoint the login ends on: `http://localhost:0/`. */
@@ -129,10 +152,12 @@ object BattleNetAuth {
         val tickets = if (sameAccount) old?.optJSONObject("tickets") ?: JSONObject() else JSONObject()
         tickets.put(code, JSONObject().put("st", ticket).put("at", System.currentTimeMillis()))
         val tag = battleTag ?: old?.optString("battle_tag")?.takeIf { sameAccount && it.isNotEmpty() }.orEmpty()
-        val record = JSONObject().put("kind", KIND).put("region", regionOf(ticket)).put("account", account).put("battle_tag", tag)
+        val region = regionOf(ticket)
+        val record = JSONObject().put("kind", KIND).put("region", region).put("account", account).put("battle_tag", tag)
             .put("display_name", tag.ifEmpty { app.getString(R.string.bnet_name) }).put("tickets", tickets)
         if (sameAccount) for (key in listOf("email", "country")) old?.optString(key)?.takeIf { it.isNotEmpty() }?.let { record.put(key, it) }
         StoreAccounts.write(app, Store.BATTLENET, record)
+        setSignInRegion(app, region)
         val (back, backUnreadable) = StoreAccounts.readWithStatus(app, Store.BATTLENET)
         val kept = back?.optJSONObject("tickets")?.optJSONObject(code)?.optString("st")
         if (kept != ticket) {
@@ -177,8 +202,10 @@ object BattleNetAuth {
      */
     internal fun forgetTicketSession(region: String, done: () -> Unit) {
         val host = host(region)
-        runCatching { WebCookies.expireOnMain(listOf("https://$host/login/", "https://$host/"), host, listOf("/")) { done() } }.onFailure { done() }
+        runCatching { WebCookies.expireOnMain(listOf("https://$host/login/", "https://$host/"), ticketCookieDomain(region), listOf("/")) { done() } }.onFailure { done() }
     }
+
+    internal fun ticketCookieDomain(region: String): String = if (region == "cn") ".battlenet.com.cn" else host(region)
 
     /**
      * Opens [url] again after the game-ticket login's cookies are gone, unless the sign-in screen has

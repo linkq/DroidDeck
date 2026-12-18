@@ -9,6 +9,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -34,6 +35,21 @@ class BattleNetNativeTest {
         assertEquals("eu", BattleNetAuth.defaultRegion(Locale.GERMANY))
         assertEquals("kr", BattleNetAuth.defaultRegion(Locale.TAIWAN))
         assertEquals("us", BattleNetAuth.defaultRegion(Locale.US))
+        assertEquals("cn", BattleNetAuth.defaultRegion(Locale.CHINA))
+    }
+
+    @Test fun theAccountPageIsTheRegionsOwn() {
+        assertEquals("https://account.battle.net/oauth2/authorization/account-settings", BattleNetAuth.accountPageUrl("eu"))
+        assertEquals("https://account.battlenet.com.cn/oauth2/authorization/account-settings", BattleNetAuth.accountPageUrl("cn"))
+        assertEquals(
+            "https://account.battlenet.com.cn/oauth2/authorization/account-settings",
+            BattleNetBackend.loginFlow(null, "cn", "UA").startUrl,
+        )
+        assertEquals("https://account.battle.net/oauth2/authorization/account-settings", BattleNetBackend.loginFlow(null, "eu", "UA").startUrl)
+        assertTrue(BattleNetLibrary.onAccountPage("https://account.battlenet.com.cn/overview"))
+        assertTrue(BattleNetLibrary.onAccountPage("https://account.battlenet.com.cn/", root = true))
+        assertFalse(BattleNetLibrary.onAccountPage("https://account.battlenet.com.cn/login/zh/"))
+        assertTrue(BattleNetLibrary.onAccountPage("https://account.battle.net/overview"))
     }
 
     @Test fun aWineDpapiBlobRoundTripsOnlyForItsUserAndEntropy() {
@@ -236,5 +252,65 @@ class BattleNetNativeTest {
         assertTrue("WoW" in codes)
         assertTrue("D3" in codes)
         assertTrue("S1" !in codes)
+    }
+
+    @Test fun chineseAccountNamesAreMatchedToTheirStoreTitles() {
+        val body = """{"gameAccounts":[{"localizedGameName":"魔兽世界®"},{"localizedGameName":"守望先锋"},
+            {"localizedGameName":"暗黑破坏神® III"},{"localizedGameName":"星际争霸II"},{"localizedGameName":"炉石传说"},
+            {"localizedGameName":"暗黑破坏神：不朽"}],"classicGames":[{"localizedGameName":"魔兽世界：经典怀旧服"}]}"""
+        val titles = BattleNetLibrary.titles(body)
+        val codes = titles.map { it.code }.toSet()
+        assertTrue("WoW" in codes)
+        assertTrue("WoWC" in codes)
+        assertTrue("Pro" in codes)
+        assertTrue("D3" in codes)
+        assertTrue("S2" in codes)
+        assertTrue("WTCG" in codes)
+        assertTrue("ANBS" in codes)
+        assertEquals("d3", titles.first { it.code == "D3" }.product)
+    }
+
+    @Test fun theChinaSignInRegionIsKeptAndPersistedFromTheTicket() {
+        BattleNetAuth.setSignInRegion(context, "eu")
+        assertEquals("eu", BattleNetAuth.signInRegion(context))
+        BattleNetAuth.setSignInRegion(context, "xx")
+        assertEquals("eu", BattleNetAuth.signInRegion(context))
+        BattleNetAuth.save(context, "CN-0123456789abcdef0123456789abcdef-123456789", "WoW")
+        assertEquals("cn", BattleNetAuth.signInRegion(context))
+    }
+
+    @Test fun theChinaTicketSessionClearsCookiesOnItsOwnDomain() {
+        val lines = com.droiddeck.launcher.stores.WebCookies.expired(
+            "SID=abc; OTHER=def", BattleNetAuth.ticketCookieDomain("cn"), listOf("/"), BattleNetAuth.host("cn"),
+        )
+        assertTrue(lines.any { it.contains("Domain=.battlenet.com.cn") })
+        assertTrue(lines.any { it.contains("Domain=account.battlenet.com.cn") })
+        assertEquals("us.battle.net", BattleNetAuth.ticketCookieDomain("us"))
+    }
+
+    @Test fun chinaLaunchesUseTheChinaUidAndCode() {
+        assertEquals("d3cn", BattleNetDownload.launchUid(BattleNet.title("diablo3")!!, "cn"))
+        assertEquals("osic", BattleNetDownload.launchUid(BattleNet.title("osi")!!, "cn"))
+        assertEquals("s2_cn", BattleNetDownload.launchUid(BattleNet.title("s2")!!, "cn"))
+        assertEquals("anbs_cn", BattleNetDownload.launchUid(BattleNet.title("anbs")!!, "cn"))
+        assertEquals("diablo3", BattleNetDownload.launchUid(BattleNet.title("diablo3")!!, "us"))
+        val d3 = BattleNetDownload.launchOf(BattleNet.title("diablo3")!!, JSONObject().put("exe", "Diablo III.exe"), "cn")
+        assertEquals(listOf("-uid", "d3cn"), d3.args)
+    }
+
+    @Test fun chinaLaunchOptionsUseTheChinaCodeLocaleAndCountry() {
+        val ticket = "CN-0123456789abcdef0123456789abcdef-987654321"
+        assertTrue(BattleNetAuth.save(context, ticket, "D3CN"))
+        val answer = BattleNetLaunch.prepare(context, JSONObject().put("id", "diablo3").put("user", "steamuser"))
+        assertTrue(answer.optBoolean("ok"))
+        assertEquals("D3CN", answer.getString("code"))
+        val values = answer.getJSONArray("values")
+        val rows = (0 until values.length()).map { values.getJSONArray(it) }
+        assertEquals("zhCN", rows.first { it.getString(0) == "LOCALE" }.getString(2))
+        assertEquals("zhCN", rows.first { it.getString(0) == "LOCALE_AUDIO" }.getString(2))
+        assertEquals("CN", rows.first { it.getString(0) == "REGION" }.getString(2))
+        val state = rows.first { it.getString(0) == "ACCOUNT_STATE" }
+        val decoded = String(WineDpapi.unprotect(state.getString(2).chunked(2).map { it.toInt(16).toByte() }.toByteArray(), BattleNetLaunch.ENTROPY, "steamuser")!!)
+        assertEquals("CHN", JSONObject(decoded).getString("account_country"))
     }
 }
