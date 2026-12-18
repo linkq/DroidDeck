@@ -199,7 +199,8 @@ object BattleNetInstall {
         val games = runCatching { BattleNet.games(context) }.getOrNull() ?: return null
         val folder = game.folder.absolutePath
         return games.firstOrNull {
-            it.folder.absolutePath == folder && BattleNet.sameTitle(it.uid, game.sidecar.id)
+            (BattleNetBackend.adoptedFolder(it) ?: it.folder).absolutePath == folder &&
+                BattleNet.sameTitle(it.uid, game.sidecar.id)
         }?.installUid
     }
 
@@ -260,7 +261,7 @@ object BattleNetInstall {
 
     fun checkUpdate(context: Context, game: InstalledStoreGame, force: Boolean = false) = check(game.sidecar.id, game.folder, force)
 
-    internal fun check(id: String, folder: File, force: Boolean) {
+    internal fun check(id: String, folder: File, force: Boolean, fetchText: (String) -> String = { fetch(it) }) {
         val title = BattleNet.title(id) ?: return
         val key = updateKey(id, folder)
         val now = System.currentTimeMillis()
@@ -268,20 +269,20 @@ object BattleNetInstall {
             if (!force && now - (checkedAt[key] ?: 0L) < CHECK_AGAIN_MS) return
             checkedAt[key] = now
         }
-        fun retryLater() {
+        fun retryLater(clearKnown: Boolean = false) {
             synchronized(checkedAt) { if (checkedAt[key] == now) checkedAt.remove(key) }
-            StoresState.post { updates.remove(key) }
+            if (clearKnown) StoresState.post { updates.remove(key) }
         }
         checks.execute {
             val local = runCatching { buildKey(File(folder, BUILD_INFO).readText()) }.getOrNull()
                 ?: return@execute retryLater()
             val served = BattleNet.identity(title, local.first).product ?: return@execute retryLater()
-            val latest = runCatching { latestBuild(fetch(versionsUrl(local.first, served)), local.first) }
+            val latest = runCatching { latestBuild(fetchText(versionsUrl(local.first, served)), local.first) }
                 .onFailure { Log.w(TAG, "versions of $served: ${it.javaClass.simpleName}") }.getOrNull()
                 ?: return@execute retryLater()
             val current = runCatching { buildKey(File(folder, BUILD_INFO).readText()) }.getOrNull()
                 ?: return@execute retryLater()
-            if (current != local) return@execute retryLater()
+            if (current != local) return@execute retryLater(clearKnown = true)
             val behind = latest != current.second
             Log.i(TAG, "$id: ${if (behind) "update available" else "up to date"}")
             StoresState.post { if (behind) updates[key] = true else updates.remove(key) }

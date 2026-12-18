@@ -10,10 +10,16 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 import java.io.File
 import java.nio.file.Files
 import java.util.Locale
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28], manifest = Config.NONE)
 class BattleNetInstallTest {
     private val buildInfo = """
         Branch!STRING:0|Active!DEC:1|Build Key!HEX:16|CDN Key!HEX:16|Install Key!HEX:16|IM Size!DEC:4|Version!STRING:0|Product!STRING:0
@@ -91,6 +97,64 @@ class BattleNetInstallTest {
                 BattleNetInstall.updateKey("gryphon", folder) in BattleNetInstall.checkedAt
             })
         } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test fun aFailedVersionCheckKeepsAKnownUpdateAndTriesAgain() {
+        val folder = Files.createTempDirectory("bnet").toFile()
+        val key = BattleNetInstall.updateKey("gryphon", folder)
+        try {
+            File(folder, BattleNetInstall.BUILD_INFO).writeText(buildInfo)
+            BattleNetInstall.updates[key] = true
+            BattleNetInstall.check("gryphon", folder, true) { throw java.io.IOException("offline") }
+            BattleNetInstall.checks.submit {}.get()
+            ShadowLooper.idleMainLooper()
+            assertEquals(true, BattleNetInstall.updates[key])
+            assertFalse(synchronized(BattleNetInstall.checkedAt) { key in BattleNetInstall.checkedAt })
+        } finally {
+            BattleNetInstall.updates.remove(key)
+            synchronized(BattleNetInstall.checkedAt) { BattleNetInstall.checkedAt.remove(key) }
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test fun anUpToDateVersionCheckClearsAKnownUpdate() {
+        val folder = Files.createTempDirectory("bnet").toFile()
+        val key = BattleNetInstall.updateKey("gryphon", folder)
+        try {
+            File(folder, BattleNetInstall.BUILD_INFO).writeText(buildInfo)
+            BattleNetInstall.updates[key] = true
+            BattleNetInstall.check("gryphon", folder, true) { versions.replace("f00d008a3535d8ea978949a90d9873e6", "e474008a3535d8ea978949a90d9873e6") }
+            BattleNetInstall.checks.submit {}.get()
+            ShadowLooper.idleMainLooper()
+            assertNull(BattleNetInstall.updates[key])
+            assertTrue(synchronized(BattleNetInstall.checkedAt) { key in BattleNetInstall.checkedAt })
+        } finally {
+            BattleNetInstall.updates.remove(key)
+            synchronized(BattleNetInstall.checkedAt) { BattleNetInstall.checkedAt.remove(key) }
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test fun aLocalBuildChangeDuringACheckClearsAKnownUpdate() {
+        val folder = Files.createTempDirectory("bnet").toFile()
+        val key = BattleNetInstall.updateKey("gryphon", folder)
+        try {
+            val file = File(folder, BattleNetInstall.BUILD_INFO)
+            file.writeText(buildInfo)
+            BattleNetInstall.updates[key] = true
+            BattleNetInstall.check("gryphon", folder, true) {
+                file.writeText(buildInfo.replace("e474008a3535d8ea978949a90d9873e6", "a".repeat(32)))
+                versions
+            }
+            BattleNetInstall.checks.submit {}.get()
+            ShadowLooper.idleMainLooper()
+            assertNull(BattleNetInstall.updates[key])
+            assertFalse(synchronized(BattleNetInstall.checkedAt) { key in BattleNetInstall.checkedAt })
+        } finally {
+            BattleNetInstall.updates.remove(key)
+            synchronized(BattleNetInstall.checkedAt) { BattleNetInstall.checkedAt.remove(key) }
             folder.deleteRecursively()
         }
     }

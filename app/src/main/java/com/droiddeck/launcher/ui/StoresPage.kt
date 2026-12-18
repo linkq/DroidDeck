@@ -663,14 +663,20 @@ private fun SignInButton(store: Store, large: Boolean = false, inert: Boolean = 
                 return@PrimaryButton
             }
             val current = com.droiddeck.launcher.stores.battlenet.BattleNetAuth.signInRegion(ctx)
+            val regions = listOf("us" to "US", "eu" to "EU", "kr" to "KR", "cn" to "CN")
+            val focused = regions.indexOfFirst { it.first == current }.coerceAtLeast(0)
             Steps.ask(StepAsk(
                 anchor = from, side = StepSide.Right, accent = colors.primary, pillCorner = 12.dp, items = 5, maxWidth = 320.dp,
                 handle = { Text(store.label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.primary, maxLines = 1) },
             ) {
                 StepTitle(store.label)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("us" to "US", "eu" to "EU", "kr" to "KR", "cn" to "CN").forEachIndexed { i, (region, label) ->
-                        StepChoice(label, selected = current == region, modifier = Modifier.stepItem(1 + i)) {
+                    regions.forEachIndexed { i, (region, label) ->
+                        StepChoice(
+                            label,
+                            selected = current == region,
+                            modifier = Modifier.stepItem(1 + i).then(if (i == focused) Modifier.focusRequester(first) else Modifier),
+                        ) {
                             com.droiddeck.launcher.stores.battlenet.BattleNetAuth.setSignInRegion(ctx, region)
                             Steps.fold()
                             startStoreSignIn(ctx, store, placed[0]?.takeIf { it.isAttached }?.boundsInRoot(), colors.primary) { askKey = true }

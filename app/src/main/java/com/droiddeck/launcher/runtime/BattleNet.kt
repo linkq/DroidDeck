@@ -236,12 +236,12 @@ object BattleNet {
         val pfx = File(prefix(context), "pfx")
         val agentFile = File(pfx, "drive_c/ProgramData/Battle.net/Agent/product.db")
         val registryFile = File(pfx, "system.reg")
-        val agent = if (!agentFile.exists()) emptyList()
+        val agent = if (!agentFile.exists()) null
         else runCatching { productDbInstalls(agentFile.readBytes()) }.getOrNull() ?: return null
         val registry = if (!registryFile.exists()) emptyList()
         else runCatching { registryFile.useLines { uninstallEntries(it).toList() } }.getOrNull() ?: return null
-        val products = agent.filter { it.product.isNotEmpty() }.associate { it.uid.lowercase() to it.product }
-        return (registry + agent.map { it.uid to it.path }).mapNotNull { (uid, path) ->
+        val products = agent.orEmpty().filter { it.product.isNotEmpty() }.associate { it.uid.lowercase() to it.product }
+        return installs(registry, agent?.map { it.uid to it.path }).mapNotNull { (uid, path) ->
             if (hostFolder(context, path)?.absolutePath != folder.absolutePath) return@mapNotNull null
             val found = title(uid) ?: products[uid.lowercase()]?.let(::titleForProduct) ?: return@mapNotNull null
             uid to found

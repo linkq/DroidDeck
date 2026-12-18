@@ -167,9 +167,10 @@ object BattleNetLibrary {
     /** Names the account pages use that differ from the title's, including China's and Taiwan's localized names. */
     private val ALIASES = mapOf(
         "wow" to listOf("魔兽世界", "魔獸世界"),
-        "wow_classic" to listOf("魔兽世界：经典怀旧服", "魔獸世界：經典懷舊服", "魔兽世界（经典怀旧服）"),
-        "wow_classic_era" to listOf("魔兽世界：经典旧世", "魔獸世界：經典舊世"),
-        "wow_anniversary" to listOf("魔兽世界：周年纪念版", "魔獸世界：週年紀念版"),
+        "wow_classic" to listOf(
+            "魔兽世界：经典怀旧服", "魔獸世界：經典懷舊服", "魔兽世界（经典怀旧服）",
+            "魔兽世界：经典旧世", "魔獸世界：經典舊世", "魔兽世界：周年纪念版", "魔獸世界：週年紀念版",
+        ),
         "pro" to listOf("overwatch", "守望先锋", "鬥陣特攻", "守望先锋2", "鬥陣特攻2"),
         "d3" to listOf("暗黑破坏神III", "暗黑破壞神III", "暗黑破坏神3"),
         "osi" to listOf("暗黑破坏神II：狱火重生", "暗黑破壞神II：獄火重生", "暗黑破坏神2：重制版", "暗黑破坏神II：重制版"),

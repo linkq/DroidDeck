@@ -184,6 +184,47 @@ class BattleNetTest {
         assertThrows(IllegalStateException::class.java) { com.droiddeck.launcher.stores.battlenet.BattleNetInstall.binds(context) }
     }
 
+    @Test fun aStaleRegistryEntryDoesNotShadowTheAgentsChinaInstall() {
+        val pfx = File(BattleNet.prefix(context), "pfx").apply { mkdirs() }
+        val folder = File(pfx, "drive_c/Games/Diablo III").apply { mkdirs() }
+        File(pfx, "system.reg").writeText(
+            """
+            WINE REGISTRY Version 2
+            [Software\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Diablo III] 1760380001
+            "InstallLocation"="C:\\Games\\Diablo III"
+            "UninstallString"="\"C:\\ProgramData\\Battle.net\\Agent\\Blizzard Uninstaller.exe\" --lang=enUS --uid=diablo3"
+            """.trimIndent(),
+        )
+        File(pfx, "drive_c/ProgramData/Battle.net/Agent").mkdirs()
+        val db = File(pfx, "drive_c/ProgramData/Battle.net/Agent/product.db")
+        db.writeBytes(message(
+            field(1, message(field(1, "d3cn"), field(2, "d3cn"), field(3, message(field(1, "C:/Games/Diablo III"))))),
+        ))
+        assertEquals(listOf("d3cn"), BattleNet.registrationsIn(context, folder)?.map { it.first })
+        assertEquals("D3CN", BattleNet.launchCode(context, "diablo3", folder))
+        assertEquals(listOf("D3CN"), BattleNet.games(context).map { it.code })
+        db.delete()
+        assertEquals(listOf("diablo3"), BattleNet.registrationsIn(context, folder)?.map { it.first })
+    }
+
+    @Test fun anAdoptedRootIsFoundWhenWowsSavedFolderIsAFlavorChild() {
+        launcher().apply { parentFile!!.mkdirs(); writeText("MZ") }
+        val pfx = File(BattleNet.prefix(context), "pfx")
+        val root = File(pfx, "drive_c/Games/World of Warcraft").apply { mkdirs() }
+        val classic = File(root, "_classic_").apply { mkdirs() }
+        com.droiddeck.launcher.stores.StoreGameSidecar(
+            com.droiddeck.launcher.stores.Store.BATTLENET, "wow_classic", "World of Warcraft Classic", "WowClassic.exe",
+        ).write(root)
+        File(pfx, "drive_c/ProgramData/Battle.net/Agent").mkdirs()
+        File(pfx, "drive_c/ProgramData/Battle.net/Agent/product.db").writeBytes(message(
+            field(1, message(field(1, "wow_classic"), field(2, "wow_classic"), field(3, message(field(1, "C:/Games/World of Warcraft"))))),
+        ))
+        com.droiddeck.launcher.session.SessionPrefs.setBattleNetFolder(context, "WoWC", classic.path)
+        val game = com.droiddeck.launcher.stores.battlenet.BattleNetBackend.adoptedInstalls(context).single()
+        assertEquals(root, game.folder)
+        assertEquals("wow_classic", com.droiddeck.launcher.stores.battlenet.BattleNetInstall.installUid(context, game))
+    }
+
     @Test fun aGameTheAgentNoLongerTracksIsNotInstalled() {
         val registry = listOf("wow" to "Z:\\mnt\\droiddeck-sd\\Games\\Battle.net\\World of Warcraft", "hs_beta" to "C:\\Hearthstone")
         assertEquals(listOf("hs_beta" to "C:\\Hearthstone", "HS_BETA" to "C:/Hearthstone"), BattleNet.installs(registry, listOf("HS_BETA" to "C:/Hearthstone")))

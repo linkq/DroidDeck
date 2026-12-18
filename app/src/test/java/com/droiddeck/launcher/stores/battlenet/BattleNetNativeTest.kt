@@ -282,6 +282,36 @@ class BattleNetNativeTest {
         assertEquals("d3", titles.first { it.code == "D3" }.product)
     }
 
+    @Test fun chineseClassicNamesAllMatchTheClassicTitle() {
+        for (name in listOf(
+            "魔兽世界：经典怀旧服", "魔獸世界：經典懷舊服", "魔兽世界（经典怀旧服）",
+            "魔兽世界：经典旧世", "魔獸世界：經典舊世", "魔兽世界：周年纪念版", "魔獸世界：週年紀念版",
+        )) {
+            assertEquals(name, listOf("WoWC"), BattleNetLibrary.titles("""{"classicGames":[{"localizedGameName":"${name}"}]}""").map { it.code })
+        }
+    }
+
+    @Test fun aChinaGameSignsInWithTheRegionOfItsOwnCode() {
+        assertTrue(BattleNetAuth.save(context, ticket, "WoW"))
+        assertEquals("us", BattleNetAuth.account(context)!!.region)
+        val folder = java.nio.file.Files.createTempDirectory("d3").toFile()
+        try {
+            val game = InstalledStoreGame(
+                StoreGameSidecar(
+                    Store.BATTLENET, "diablo3", "Diablo III", "Diablo III64.exe",
+                    extra = mapOf(BattleNetDownload.REGION to "cn"),
+                ),
+                folder,
+            )
+            BattleNetBackend.signInFor(context, game)
+            val intent = org.robolectric.Shadows.shadowOf(context).nextStartedActivity
+            assertEquals("D3CN", intent.getStringExtra(com.droiddeck.launcher.stores.StoreLoginActivity.EXTRA_BNET_CODE))
+            assertEquals("cn", intent.getStringExtra(com.droiddeck.launcher.stores.StoreLoginActivity.EXTRA_BNET_REGION))
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
     @Test fun theChinaSignInRegionIsKeptAndPersistedFromTheTicket() {
         BattleNetAuth.setSignInRegion(context, "eu")
         assertEquals("eu", BattleNetAuth.signInRegion(context))

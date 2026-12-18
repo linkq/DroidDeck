@@ -176,15 +176,18 @@ object BattleNetBackend : StoreBackend {
     }
 
     fun signInFor(context: Context, game: InstalledStoreGame) {
-        val code = ticketCode(context, game) ?: return
-        open(context, code)
+        val region = ticketRegion(context, game)
+        val code = ticketCode(context, game, region) ?: return
+        open(context, code, region)
     }
 
-    private fun ticketCode(context: Context, game: InstalledStoreGame): String? {
+    private fun ticketCode(context: Context, game: InstalledStoreGame, region: String = ticketRegion(context, game)): String? =
+        BattleNet.title(game.sidecar.id)?.let { BattleNet.identity(it, region).code }
+
+    private fun ticketRegion(context: Context, game: InstalledStoreGame): String {
         val branch = game.sidecar.extra[BattleNetDownload.REGION]?.lowercase()
-        val region = branch?.takeIf { it in setOf("us", "eu", "kr", "cn") }
+        return branch?.takeIf { it in setOf("us", "eu", "kr", "cn") }
             ?: BattleNetAuth.account(context)?.region ?: BattleNetAuth.signInRegion(context)
-        return BattleNet.title(game.sidecar.id)?.let { BattleNet.identity(it, region).code }
     }
 
     override fun signIn(context: Context) {
@@ -192,8 +195,11 @@ object BattleNetBackend : StoreBackend {
         open(context, null)
     }
 
-    private fun open(context: Context, code: String?) {
-        val region = BattleNetAuth.account(context)?.region ?: BattleNetAuth.signInRegion(context)
+    private fun open(
+        context: Context,
+        code: String?,
+        region: String = BattleNetAuth.account(context)?.region ?: BattleNetAuth.signInRegion(context),
+    ) {
         context.startActivity(
             android.content.Intent(context, com.droiddeck.launcher.stores.StoreLoginActivity::class.java)
                 .putExtra(com.droiddeck.launcher.stores.StoreLoginActivity.EXTRA_STORE, store.id)
