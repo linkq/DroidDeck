@@ -88,16 +88,16 @@ one can crash it (Hearthstone's SDK takes `Registry.GetValue`'s `null` for a mis
 | `ACCOUNT` | protected | the account's email |
 | `ACCOUNT_STATE` | protected | JSON: `account_country` (ISO 3166 alpha-3), `account_id`, an empty `game_account`, `timestamp` |
 | `ACCOUNT_TS` | string | the same timestamp, Unix seconds |
-| `CONNECTION_STRING`, `GAME_ACCOUNT` | string | empty |
+| `CONNECTION_STRING` | string | the region's gateway: `us.actual.battle.net`, `eu.actual.battle.net`, `kr.actual.battle.net`, `cn.actual.battlenet.com.cn` |
+| `GAME_ACCOUNT` | string | empty |
 | `LAUNCH_64BIT` | string | `false` |
 | `LOCALE`, `LOCALE_AUDIO` | string | `enUS`, … |
 | `REGION` | string | `US`, `EU`, `KR`, `CN` |
 | `WEB_TOKEN` | protected, binary | the ticket |
 
-The Battle.net app's own key (`BNA`) gets `REGION` and the region connection strings (`CONNECTION_STRING_<region>`:
-`us.actual.battle.net`, `eu.actual.battle.net`, `kr.actual.battle.net`, `cn.actual.battlenet.com.cn`):
-with an empty `CONNECTION_STRING`, a game looks for the connection string of its region there, and a prefix
-that never ran the Battle.net app has none. The email and country come from the account pages.
+The Battle.net app's own key (`BNA`) gets `REGION` and the region connection strings
+(`CONNECTION_STRING_<region>`), which games read for the gateway of their region. The email and country
+come from the account pages.
 
 ### Wine DPAPI
 

@@ -26,6 +26,7 @@ object BattleNetLaunch {
     internal fun values(ticket: String, email: String, country: String, locale: String, user: String, now: Long): JSONArray {
         fun protect(text: String) = hex(WineDpapi.protect(text.toByteArray(Charsets.UTF_8), ENTROPY, user))
         val accountId = ticket.substringAfterLast('-').trimStart('0').ifEmpty { "0" }
+        val region = BattleNetAuth.regionOf(ticket).uppercase(Locale.ROOT)
         val state = "{\"account_country\":${JSONObject.quote(country)},\"account_id\":$accountId,\"game_account\":{\"has_game_time\":false," +
             "\"id\":0,\"is_trial\":false,\"name\":\"\",\"region\":\"\"},\"igr_detected\":false,\"ratings_board_min_age\":0,\"timestamp\":$now}"
         val out = JSONArray()
@@ -33,12 +34,12 @@ object BattleNetLaunch {
         put("ACCOUNT", "hex", protect(email))
         put("ACCOUNT_STATE", "hex", protect(state))
         put("ACCOUNT_TS", "sz", now.toString())
-        put("CONNECTION_STRING", "sz", "")
+        put("CONNECTION_STRING", "sz", CONNECTION_STRINGS[region] ?: "")
         put("GAME_ACCOUNT", "sz", "")
         put("LAUNCH_64BIT", "sz", "false")
         put("LOCALE", "sz", locale)
         put("LOCALE_AUDIO", "sz", locale)
-        put("REGION", "sz", BattleNetAuth.regionOf(ticket).uppercase(Locale.ROOT))
+        put("REGION", "sz", region)
         put("WEB_TOKEN", "hex", protect(ticket))
         return out
     }
@@ -63,10 +64,7 @@ object BattleNetLaunch {
         return JSONObject().put("ok", true).put("code", game.code).put("values", values).put("keys", appKey(values))
     }
 
-    /**
-     * The Battle.net app's own launch options key. Games fall back to it for their connection string,
-     * and the sign-in code reads a missing key as a crash, not as a missing value.
-     */
+    /** The Battle.net app's own launch options key, which also carries the region connection strings. */
     internal fun appKey(values: JSONArray): JSONArray {
         val region = (0 until values.length()).map { values.getJSONArray(it) }.firstOrNull { it.getString(0) == "REGION" }
         val bna = JSONArray()
@@ -75,7 +73,7 @@ object BattleNetLaunch {
         return JSONArray().put(JSONObject().put("code", APP_CODE).put("values", bna))
     }
 
-    private val CONNECTION_STRINGS = listOf(
+    private val CONNECTION_STRINGS = linkedMapOf(
         "US" to "us.actual.battle.net",
         "EU" to "eu.actual.battle.net",
         "KR" to "kr.actual.battle.net",

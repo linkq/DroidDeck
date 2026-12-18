@@ -91,6 +91,11 @@ class BattleNetNativeTest {
         assertEquals(123456789L, state.getLong("account_id"))
         assertEquals("USA", state.getString("account_country"))
         assertEquals("US", rows.first { it.getString(0) == "REGION" }.getString(2))
+        assertEquals("us.actual.battle.net", rows.first { it.getString(0) == "CONNECTION_STRING" }.getString(2))
+        val cn = BattleNetLaunch.values("CN-" + ticket.drop(3), "a@b.c", "CHN", "zhCN", "steamuser", 1797000000L)
+        val cnRows = (0 until cn.length()).map { cn.getJSONArray(it) }
+        assertEquals("CN", cnRows.first { it.getString(0) == "REGION" }.getString(2))
+        assertEquals("cn.actual.battlenet.com.cn", cnRows.first { it.getString(0) == "CONNECTION_STRING" }.getString(2))
         val app = BattleNetLaunch.appKey(values).getJSONObject(0)
         assertEquals("BNA", app.getString("code"))
         assertEquals(
