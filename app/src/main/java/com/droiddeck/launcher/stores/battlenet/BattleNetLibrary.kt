@@ -39,6 +39,15 @@ object BattleNetLibrary {
     private const val SETTLE_TRIES = 20
     private const val READ_EVERY_MS = 500L
 
+    /** Submits the NetEase sign-in button on China's login page, so a saved NetEase session can answer the account OAuth without a second form. */
+    private const val NTES_LOGIN = """(function(){
+  var b = document.getElementById('ntes');
+  if (b) { b.click(); return 'clicked'; }
+  var f = document.getElementById('ntesLogin');
+  if (f) { f.submit(); return 'submitted'; }
+  return 'none';
+})()"""
+
     /** Runs in the account page, as its own scripts do; the answer is left on `window` for polling. */
     private const val SCRIPT = """(function(){
   window.__ddAccount = null;
@@ -126,6 +135,7 @@ object BattleNetLibrary {
         val account = Account(json.optString("battleTag"), titles)
         val read = Read(System.currentTimeMillis(), account, generation, json.optString("email"), json.optString("country"))
         cached = read
+        if (account.battleTag.isEmpty()) StoresState.logLine("battlenet: the account pages did not name the BattleTag")
         read.profiled = BattleNetAuth.rememberProfile(context, generation, account.battleTag, read.email, read.country)
         return account
     }
@@ -208,13 +218,22 @@ object BattleNetLibrary {
                 web.settings.userAgentString = StoreLoginActivity.chromeUserAgent(web.settings.userAgentString)
                 android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
                 var started = false
+                var loginTried = false
                 web.webViewClient = object : WebViewClient() {
                     override fun onPageFinished(v: WebView, url: String) {
                         if (cancelled.get()) return
                         val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return
                         val path = uri.path.orEmpty()
-                        if (path.startsWith("/login") || path.contains("/login/")) {
-                            main.postDelayed({ if (!cancelled.get() && !started && v.url == url) { result.set("{\"authenticated\":false}"); done.countDown() } }, 3000)
+                        val login = path.startsWith("/login") || path.contains("/login/")
+                        if (login && region == "cn" && BattleNetAuth.isAccountPageHost(uri.host) && !loginTried) {
+                            loginTried = true
+                            StoresState.logLine("battlenet: the account pages ask for the NetEase sign-in; trying the saved session")
+                            v.evaluateJavascript(NTES_LOGIN) {}
+                            return
+                        }
+                        if (login || (region == "cn" && uri.host?.endsWith(".163.com") == true)) {
+                            val delay = if (uri.host?.endsWith(".163.com") == true) 8000L else 3000L
+                            main.postDelayed({ if (!cancelled.get() && !started && v.url == url) { result.set("{\"authenticated\":false}"); done.countDown() } }, delay)
                             return
                         }
                         if (!onAccountPage(url, root = true) || started) return
