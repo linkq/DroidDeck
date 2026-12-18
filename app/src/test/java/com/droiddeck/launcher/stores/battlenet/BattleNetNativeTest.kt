@@ -32,6 +32,8 @@ class BattleNetNativeTest {
     @Test fun theSignInPageIsTheRegionsOwn() {
         assertEquals("https://eu.battle.net/login/en/?externalChallenge=login&app=WoW", BattleNetAuth.loginUrl("eu", "WoW"))
         assertEquals("https://account.battlenet.com.cn/login/zh/?externalChallenge=login&app=Pro", BattleNetAuth.loginUrl("cn", "Pro"))
+        assertEquals("https://account.battlenet.com.cn/login/zh/?externalChallenge=login&app=D3", BattleNetAuth.loginUrl("cn", "D3CN"))
+        assertEquals("https://us.battle.net/login/en/?externalChallenge=login&app=D3CN", BattleNetAuth.loginUrl("us", "D3CN"))
         assertEquals("eu", BattleNetAuth.defaultRegion(Locale.GERMANY))
         assertEquals("kr", BattleNetAuth.defaultRegion(Locale.TAIWAN))
         assertEquals("us", BattleNetAuth.defaultRegion(Locale.US))

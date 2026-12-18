@@ -37,8 +37,16 @@ object BattleNetAuth {
     /** Whether [host] is an account pages host: the global site or its China counterpart. */
     fun isAccountPageHost(host: String?): Boolean = host == "account.battle.net" || host == "account.battlenet.com.cn"
 
-    fun loginUrl(region: String, code: String): String =
-        "https://${host(region)}/login/${if (region == "cn") "zh" else "en"}/?externalChallenge=login&app=${Uri.encode(code)}"
+    /**
+     * China's login service answers the install-and-launch code D3CN with a verification error; it takes
+     * Diablo III under the product-family code D3, and the ticket is still kept for the D3CN launch.
+     */
+    private val CN_LOGIN_APPS = mapOf("D3CN" to "D3")
+
+    fun loginUrl(region: String, code: String): String {
+        val app = if (region == "cn") CN_LOGIN_APPS[code.uppercase(Locale.ROOT)] ?: code else code
+        return "https://${host(region)}/login/${if (region == "cn") "zh" else "en"}/?externalChallenge=login&app=${Uri.encode(app)}"
+    }
 
     internal fun defaultRegion(locale: Locale = Locale.getDefault()): String = when (locale.country.uppercase(Locale.ROOT)) {
         "CN" -> "cn"
