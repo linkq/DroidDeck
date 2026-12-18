@@ -8,10 +8,14 @@ import com.droiddeck.launcher.stores.StoreLoginActivity
 /**
  * Signs in on Blizzard's account page first, so the account pages (BattleTag, games) have a session,
  * then opens the game-ticket login, which hands out its ticket from that session without a second
- * form.
+ * form. China's ticket login shares the account-page host, so it also signs in the account pages in
+ * one step.
  */
 internal class BattleNetLogin(private val region: String, override val userAgent: String) : StoreLoginActivity.Flow {
-    override val startUrl: String get() = BattleNetAuth.accountPageUrl(region)
+    private val singleStep = region == "cn"
+
+    override val startUrl: String get() =
+        if (singleStep) BattleNetAuth.loginUrl(region, BattleNetAuth.SIGN_IN_CODE) else BattleNetAuth.accountPageUrl(region)
 
     private var handedOff = false
 
@@ -23,7 +27,7 @@ internal class BattleNetLogin(private val region: String, override val userAgent
 
     override fun pageFinished(view: WebView, url: String) {
         val ticketLogin = BattleNetAuth.loginUrl(region, BattleNetAuth.SIGN_IN_CODE)
-        if (!handedOff) {
+        if (!singleStep && !handedOff) {
             if (!BattleNetLibrary.onAccountPage(url, root = true)) return
             handedOff = true
             view.loadUrl(ticketLogin)

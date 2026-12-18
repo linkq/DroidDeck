@@ -54,9 +54,10 @@ object BattleNetLibrary {
         if (xsrf) headers['X-XSRF-TOKEN'] = xsrf[1];
         const get = async (p) => { const r = await fetch(p, { credentials: 'include', headers }); return r.ok ? await r.json() : { status: r.status }; };
         const details = await get('/api/details');
-        out.battleTag = details.battleTag || '';
-        out.email = details.email || '';
-        out.country = (state.accountCompletion && state.accountCompletion.accountCountry) || details.country || '';
+        const user = await get('/api/user');
+        out.battleTag = details.battleTag || user.battleTag || '';
+        out.email = details.email || user.email || '';
+        out.country = (state.accountCompletion && state.accountCompletion.accountCountry) || details.country || user.country || '';
         out.games = await get('/api/games-and-subs');
         out.classic = await get('/api/classic-games');
       }
@@ -109,12 +110,14 @@ object BattleNetLibrary {
         // A page that answered without its lists (a 503 in their place) is not an empty account: the
         // last good read of the same account stays, and nothing partial is cached.
         val classicList = classic?.optJSONArray("classicGames")
-        if (games == null || classicList == null) {
+        if (games == null || (classicList == null && region != "cn")) {
             StoresState.logLine("battlenet: the account pages did not return the game lists; keeping the last read")
             val last = cached?.takeIf { it.generation == generation }?.account
             if (last != null || games == null) return last
             // Only the Classic list is missing and nothing earlier is kept: the games list stands for this call, uncached.
-            return Account(json.optString("battleTag"), titles(names(games)))
+            val tag = json.optString("battleTag")
+            BattleNetAuth.rememberProfile(context, generation, tag, json.optString("email"), json.optString("country"))
+            return Account(tag, titles(names(games)))
         }
         val names = names(games) + names(classicList)
         val titles = titles(names)

@@ -42,7 +42,7 @@ class BattleNetNativeTest {
         assertEquals("https://account.battle.net/oauth2/authorization/account-settings", BattleNetAuth.accountPageUrl("eu"))
         assertEquals("https://account.battlenet.com.cn/oauth2/authorization/account-settings", BattleNetAuth.accountPageUrl("cn"))
         assertEquals(
-            "https://account.battlenet.com.cn/oauth2/authorization/account-settings",
+            "https://account.battlenet.com.cn/login/zh/?externalChallenge=login&app=WoW",
             BattleNetBackend.loginFlow(null, "cn", "UA").startUrl,
         )
         assertEquals("https://account.battle.net/oauth2/authorization/account-settings", BattleNetBackend.loginFlow(null, "eu", "UA").startUrl)
