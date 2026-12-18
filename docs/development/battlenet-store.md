@@ -9,7 +9,7 @@ the store falls back to it entirely.
 
 | Piece | Where | What it does |
 |---|---|---|
-| Sign-in | `BattleNetAuth.kt`, `BattleNetLogin.kt` | Two sessions in the store login WebView. First the account pages (`account.battle.net/oauth2/authorization/account-settings`), which the library reads; once they show the account (a Google sign-in lands on the bare `account.battle.net/` and moves on inside the page), the ticket login (`https://<region>.battle.net/login/en/?externalChallenge=login&app=WoW`). That ends on `http://localhost:0/?ST=<REGION>-<32 hex>-<account id>`, the ticket a Blizzard game takes from the Battle.net app. China's ticket login shares the account-page host (`https://account.battlenet.com.cn/login/zh/?...`), so it issues the ticket in one step; the library read then submits the NetEase button on the account OAuth page to reuse the saved NetEase session, and logs when the pages do not name the BattleTag. |
+| Sign-in | `BattleNetAuth.kt`, `BattleNetLogin.kt` | Two sessions in the store login WebView. First the account pages (`account.battle.net/oauth2/authorization/account-settings`), which the library reads; once they show the account (a Google sign-in lands on the bare `account.battle.net/` and moves on inside the page), the ticket login (`https://<region>.battle.net/login/en/?externalChallenge=login&app=WoW`). That ends on `http://localhost:0/?ST=<REGION>-<32 hex>-<account id>`, the ticket a Blizzard game takes from the Battle.net app. China's ticket login shares the account-page host (`https://account.battlenet.com.cn/login/zh/?...`), so it issues the ticket in one step; the library read then submits the NetEase button on the account OAuth page and, on the NetEase OAuth page, the saved account's quick sign-in button, and logs when the pages do not name the BattleTag. |
 | Tickets | `BattleNetTicketLogin.kt`, game page "Sign in to <title>" | A game accepts only a ticket issued for its own code, and Blizzard issues one only when a login for that code is submitted: with a live session the ticket page redirects to the account overview instead, so tickets cannot be fetched silently. When Blizzard answers a game's login with the account overview anyway, the game's own cookies are cleared and the login opened once more; if the overview comes back again the sign-in reports that it could not be verified. China's Diablo III logs in under the `D3` app code (it rejects `D3CN`), and the ticket is kept under the `D3CN` launch code. A native install offers its sign-in from its page even when no account is signed in. Each game is signed in once from its page; tickets are kept per code, and a game without its own starts with the newest. Some codes get the login with Google (WoW, WTCG on `identity.battle.net`), others the password-only page (S1). |
 | Catalog | `runtime/BattleNet.kt` `TITLES` | The installable titles: install uid, launch code, product code, flavor folder. |
 | Library | `BattleNetLibrary.kt` | The account's game list from the account pages, with the web cookies, matched to the titles by name. Installed games are always listed. |
@@ -94,8 +94,10 @@ one can crash it (Hearthstone's SDK takes `Registry.GetValue`'s `null` for a mis
 | `REGION` | string | `US`, `EU`, `KR`, `CN` |
 | `WEB_TOKEN` | protected, binary | the ticket |
 
-The Battle.net app's own key (`BNA`) gets `REGION`: with an empty `CONNECTION_STRING`, Hearthstone
-looks for `CONNECTION_STRING_<region>` there. The email and country come from the account pages.
+The Battle.net app's own key (`BNA`) gets `REGION` and the region connection strings (`CONNECTION_STRING_<region>`:
+`us.actual.battle.net`, `eu.actual.battle.net`, `kr.actual.battle.net`, `cn.actual.battlenet.com.cn`):
+with an empty `CONNECTION_STRING`, a game looks for the connection string of its region there, and a prefix
+that never ran the Battle.net app has none. The email and country come from the account pages.
 
 ### Wine DPAPI
 

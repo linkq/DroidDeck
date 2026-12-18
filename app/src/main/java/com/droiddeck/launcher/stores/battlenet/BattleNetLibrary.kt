@@ -48,6 +48,27 @@ object BattleNetLibrary {
   return 'none';
 })()"""
 
+    /** Clicks the saved NetEase account's sign-in button on the OAuth page, which otherwise waits for a tap. */
+    private const val NTES_QUICK_LOGIN = """(function(){
+  if (window.__ddNtesQuick) return 'running';
+  window.__ddNtesQuick = true;
+  var left = 30;
+  var timer = setInterval(function(){
+    if (--left < 0) { clearInterval(timer); return; }
+    var all = document.querySelectorAll('button, [role="button"]');
+    for (var i = 0; i < all.length; i++) {
+      var b = all[i];
+      var cls = typeof b.className === 'string' ? b.className : '';
+      if (cls.indexOf('login-btn') !== -1 && cls.indexOf('other-login-btn') === -1) {
+        clearInterval(timer);
+        b.click();
+        return;
+      }
+    }
+  }, 300);
+  return 'polling';
+})()"""
+
     /** Runs in the account page, as its own scripts do; the answer is left on `window` for polling. */
     private const val SCRIPT = """(function(){
   window.__ddAccount = null;
@@ -219,6 +240,7 @@ object BattleNetLibrary {
                 android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
                 var started = false
                 var loginTried = false
+                var quickTried = false
                 web.webViewClient = object : WebViewClient() {
                     override fun onPageFinished(v: WebView, url: String) {
                         if (cancelled.get()) return
@@ -231,9 +253,17 @@ object BattleNetLibrary {
                             v.evaluateJavascript(NTES_LOGIN) {}
                             return
                         }
-                        if (login || (region == "cn" && uri.host?.endsWith(".163.com") == true)) {
-                            val delay = if (uri.host?.endsWith(".163.com") == true) 8000L else 3000L
-                            main.postDelayed({ if (!cancelled.get() && !started && v.url == url) { result.set("{\"authenticated\":false}"); done.countDown() } }, delay)
+                        if (region == "cn" && uri.host?.endsWith(".163.com") == true) {
+                            if (!quickTried) {
+                                quickTried = true
+                                StoresState.logLine("battlenet: trying the saved NetEase account")
+                                v.evaluateJavascript(NTES_QUICK_LOGIN) {}
+                            }
+                            main.postDelayed({ if (!cancelled.get() && !started && v.url == url) { result.set("{\"authenticated\":false}"); done.countDown() } }, 10000)
+                            return
+                        }
+                        if (login) {
+                            main.postDelayed({ if (!cancelled.get() && !started && v.url == url) { result.set("{\"authenticated\":false}"); done.countDown() } }, if (quickTried) 10000L else 3000L)
                             return
                         }
                         if (!onAccountPage(url, root = true) || started) return

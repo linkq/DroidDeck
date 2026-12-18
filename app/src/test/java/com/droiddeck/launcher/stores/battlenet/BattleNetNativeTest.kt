@@ -93,7 +93,12 @@ class BattleNetNativeTest {
         assertEquals("US", rows.first { it.getString(0) == "REGION" }.getString(2))
         val app = BattleNetLaunch.appKey(values).getJSONObject(0)
         assertEquals("BNA", app.getString("code"))
-        assertEquals("[[\"REGION\",\"sz\",\"US\"]]", app.getJSONArray("values").toString())
+        assertEquals(
+            "[[\"CONNECTION_STRING_US\",\"sz\",\"us.actual.battle.net\"],[\"CONNECTION_STRING_EU\",\"sz\",\"eu.actual.battle.net\"]," +
+                "[\"CONNECTION_STRING_KR\",\"sz\",\"kr.actual.battle.net\"],[\"CONNECTION_STRING_CN\",\"sz\",\"cn.actual.battlenet.com.cn\"]," +
+                "[\"REGION\",\"sz\",\"US\"]]",
+            app.getJSONArray("values").toString(),
+        )
     }
 
     @Test fun theKeyIsTheHashExpandedLikeCryptDeriveKey() {

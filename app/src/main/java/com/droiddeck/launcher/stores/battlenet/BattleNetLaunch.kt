@@ -70,9 +70,17 @@ object BattleNetLaunch {
     internal fun appKey(values: JSONArray): JSONArray {
         val region = (0 until values.length()).map { values.getJSONArray(it) }.firstOrNull { it.getString(0) == "REGION" }
         val bna = JSONArray()
+        for ((code, host) in CONNECTION_STRINGS) bna.put(JSONArray().put("CONNECTION_STRING_$code").put("sz").put(host))
         if (region != null) bna.put(JSONArray().put("REGION").put("sz").put(region.getString(2)))
         return JSONArray().put(JSONObject().put("code", APP_CODE).put("values", bna))
     }
+
+    private val CONNECTION_STRINGS = listOf(
+        "US" to "us.actual.battle.net",
+        "EU" to "eu.actual.battle.net",
+        "KR" to "kr.actual.battle.net",
+        "CN" to "cn.actual.battlenet.com.cn",
+    )
 
     private const val APP_CODE = "BNA"
 }
