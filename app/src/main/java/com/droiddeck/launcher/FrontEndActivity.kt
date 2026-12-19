@@ -1175,7 +1175,7 @@ class FrontEndActivity : ComponentActivity(), com.droiddeck.launcher.ui.AgentPet
         }
         Thread({
             val added = if (com.droiddeck.launcher.session.NoSteamLaunch.needsAddedGame(game)) runCatching { com.droiddeck.launcher.session.NoSteamLaunch.addedGame(app, game) }.getOrNull() else null
-            val command = com.droiddeck.launcher.session.NoSteamLaunch.command(game, added)
+            val command = com.droiddeck.launcher.session.NoSteamLaunch.command(app, game, added)
             ui.post {
                 onHandled()
                 if (!launchCoordinator.isCurrent(request) || isFinishing || isDestroyed) {

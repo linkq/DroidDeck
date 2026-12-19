@@ -290,6 +290,11 @@ class DriveTest(Temp):
         self.assertEqual(BNET["install_path"](self.root, str(library) + "/"), "Z:" + str(library))
         self.assertFalse(self.devices.exists())
 
+    def test_a_folder_inside_the_prefix_gets_the_c_drive_path(self):
+        folder = Path(BNET["drive_c"](self.root)) / "Games/StarCraft"
+        folder.mkdir(parents=True)
+        self.assertEqual(BNET["install_path"](self.root, str(folder)), "C:\\Games\\StarCraft")
+
     def test_a_library_on_another_volume_gets_a_drive_at_the_volume_root(self):
         self.assertEqual(BNET["install_path"](self.root, str(self.library)), "D:\\Games\\Battle.net")
         self.assertEqual(os.readlink(self.devices / "d:"), str(self.card))
@@ -1526,6 +1531,15 @@ class AgentTest(Temp):
         self.assertIn('var patch = zone == "cn" ? "cn.patch.battlenet.com.cn" : zone + ".patch.battle.net";', script)
         self.assertIn("+ patch + ':1119/'", script)
 
+    def test_the_driver_maps_chinese_installs_to_their_own_uid_product_and_locale(self):
+        script = BNET["AGENT_SCRIPT"]
+        self.assertIn('var CHINA = {osi: "osic", s2: "s2_cn", anbs: "anbs_cn", diablo3: "d3cn"};', script)
+        self.assertIn('var CHINA_PRODUCT = {osi: "osic", s2: "s2c", diablo3: "d3cn"};', script)
+        self.assertIn('if (form.indexOf(\'"\' + lang + \'"\') < 0) lang = zone == "cn" ? "zhCN" : "enUS";', script)
+        self.assertIn('country = "CHN";', script)
+        self.assertIn('region = "CN";', script)
+        self.assertIn('save(".uid", uid);', script)
+
 
 class AgentJobTest(Harness):
     def setUp(self):
@@ -1633,6 +1647,18 @@ class AgentJobTest(Harness):
         self.assertEqual(BNET["agent_job"](self.root, "update", "gryphon", poll=0), 0)
         self.assertIn("agent-serve", self.started[0])
         self.assertEqual(json.loads(self.lines[-1][1])["version"], "2")
+
+    def test_the_effective_uid_is_reported_for_cancelling_a_china_install(self):
+        self.install()
+        folder = str(self.tmp / "Games/Battle.net/Diablo III")
+        self.files = {
+            ".uid": "d3cn",
+            ".json": json.dumps({"progress": 1.0}),
+            ".game": json.dumps({"installed": True, "playable": True, "install_dir": "Z:" + folder, "local_version": "2"}),
+        }
+        self.assertEqual(BNET["agent_job"](self.root, "install", "diablo3", "d3cn", folder, "zhCN", "CHN", "CN", poll=0), 0)
+        self.assertIn(("UID", "d3cn"), self.lines)
+        self.assertEqual(json.loads(self.lines[-1][1]).get("uid"), "d3cn")
 
     def test_a_game_left_unplayable_is_not_reported_as_done(self):
         self.install()
@@ -1844,16 +1870,40 @@ class AgentJobTest(Harness):
 
     def test_only_valid_arguments_start_a_job(self):
         calls = []
-        with mock.patch.dict(BNET, {"agent_job": lambda *a, **k: calls.append(a[1:]) or 0}):
+        with mock.patch.dict(BNET, {"agent_job": lambda *a, **k: calls.append((a[1:], k)) or 0}):
             for argv in (["agent-install", "gryphon", "gryphon", "relative/dir", "enUS", "USA", "US"],
                          ["agent-install", "gryphon", "Gry phon", "/g", "enUS", "USA", "US"],
                          ["agent-install", "gryphon", "gryphon", "/g", "english", "USA", "US"],
-                         ["agent-update"], ["agent-uninstall", "Gryphon"]):
+                         ["agent-update"], ["agent-uninstall", "Gryphon"],
+                         ["agent-update", "gryphon", "relative/dir"],
+                         ["agent-uninstall", "gryphon", "relative/dir"]):
                 with self.subTest(argv):
                     self.assertEqual(BNET["main"](argv), 2)
             self.assertEqual(BNET["main"](["agent-install", "gryphon", "gryphon", "/g/../g/Rumble", "enUS", "USA", "US"]), 0)
             self.assertEqual(BNET["main"](["agent-update", "wow_classic"]), 0)
-        self.assertEqual(calls, [("install", "gryphon", "gryphon", "/g/Rumble", "enUS", "USA", "US"), ("update", "wow_classic")])
+            self.assertEqual(BNET["main"](["agent-update", "wow_classic", "/g/../g/Rumble"]), 0)
+            self.assertEqual(BNET["main"](["agent-uninstall", "wow_classic", "/g/../g/"]), 0)
+        self.assertEqual(calls, [
+            (("install", "gryphon", "gryphon", os.path.normpath("/g/Rumble"), "enUS", "USA", "US"), {}),
+            (("update", "wow_classic"), {}),
+            (("update", "wow_classic"), {"folder": os.path.normpath("/g/Rumble")}),
+            (("uninstall", "wow_classic"), {"folder": os.path.normpath("/g")}),
+        ])
+
+    def test_an_update_and_uninstall_check_the_folder_the_agent_reports(self):
+        script = BNET["AGENT_SCRIPT"]
+        self.assertIn('var actual = field(s, "install_dir");', script)
+        self.assertIn("if (norm(actual) != norm(dir))", script)
+        self.assertIn("function update() {\n  verify();", script)
+        self.assertIn("function uninstall() {\n  verify();", script)
+
+    def test_the_selected_account_region_drives_the_agents_zone(self):
+        script = BNET["AGENT_SCRIPT"]
+        self.assertIn("zone = region.toLowerCase();", script)
+
+    def test_the_agent_folder_check_accepts_a_z_drive_alias_for_drive_c(self):
+        script = BNET["AGENT_SCRIPT"]
+        self.assertIn(r'var mark = "\\pfx\\drive_c\\";', script)
 
 
 class BattleNetFormTest(Temp):

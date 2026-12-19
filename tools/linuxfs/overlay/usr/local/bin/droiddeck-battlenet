@@ -135,13 +135,16 @@ function job(text) {
   return /"state"\s*:\s*\d+/.test(bare) || /"download_current"\s*:/.test(bare);
 }
 
+var CHINA = {osi: "osic", s2: "s2_cn", anbs: "anbs_cn", diablo3: "d3cn"};
+var CHINA_PRODUCT = {osi: "osic", s2: "s2c", diablo3: "d3cn"};
+
 function install() {
   // Blizzard's China repository moved to cn.patch.battlenet.com.cn; cn.patch.battle.net only redirects away from it.
   var patch = zone == "cn" ? "cn.patch.battlenet.com.cn" : zone + ".patch.battle.net";
   var form = call("POST", "/install", '{"uid":"' + uid + '","instructions_patch_url":"http://' + patch + ':1119/' +
     product + '","instructions_product":"NGDP","monitor_pid":12345,"priority":{"insert_at_head":true,"value":900}}');
   save(".form", form);
-  if (form.indexOf('"' + lang + '"') < 0) lang = "enUS";
+  if (form.indexOf('"' + lang + '"') < 0) lang = zone == "cn" ? "zhCN" : "enUS";
   var locale = lang.toLowerCase();
   call("POST", "/install/" + uid, '{"account_country":"' + country + '","finalized":true,"game_dir":"' + dir.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '","geo_ip_country":"' +
     region + '","language":["' + locale + '"],"selected_asset_locale":"' + locale + '","selected_locale":"' + locale +
@@ -173,11 +176,13 @@ function watch(path) {
 }
 
 function update() {
+  verify();
   save(".form", call("POST", "/update", '{"uid":"' + uid + '","priority":{"insert_at_head":true,"value":900}}'));
   watch("/update/" + uid);
 }
 
 function uninstall() {
+  verify();
   save(".json", call("POST", "/uninstall", '{"uid":"' + uid + '","run_compaction":true}'));
   for (var i = 0; i < 900; i++) {
     var s = call("GET", "/game/" + uid);
@@ -187,12 +192,38 @@ function uninstall() {
   }
 }
 
+function verify() {
+  if (dir && dir != "-") {
+    var s = call("GET", "/game/" + uid);
+    var actual = field(s, "install_dir");
+    if (!actual) throw new Error("the Agent did not report the folder of " + uid);
+    if (norm(actual) != norm(dir)) throw new Error("the Agent has " + uid + " in " + actual + ", not " + dir);
+  }
+}
+
+function norm(p) {
+  p = p.replace(/\\\\/g, "\\").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+  var mark = "\\pfx\\drive_c\\";
+  var at = p.indexOf(mark);
+  return at < 0 ? p : "c:\\" + p.substring(at + mark.length);
+}
+
 var zone = "us";
 try {
   var agent = call("GET", "/agent");
   token = field(agent, "authorization");
-  zone = field(agent, "region") || "us";
   if (!token) throw new Error("no authorization from the agent");
+  zone = region.toLowerCase();
+  // The China client installs these under uids of its own. s2_cn is served from s2c; anbs_cn shares anbs.
+  if (zone == "cn" && action == "install") {
+    country = "CHN";
+    region = "CN";
+    if (CHINA[uid]) {
+      product = CHINA_PRODUCT[uid] || product;
+      uid = CHINA[uid];
+    }
+  }
+  save(".uid", uid);
   if (action == "install") install(); else if (action == "update") update(); else uninstall();
 } catch (e) {
   save(".error", e.message || "the agent stopped answering");
@@ -327,6 +358,10 @@ def install_path(root, library):
         volume = volume_root(path)
     except OSError:
         return "Z:" + library
+    c = os.path.realpath(drive_c(root))
+    if path == c or path.startswith(c.rstrip(os.sep) + os.sep):
+        rel = os.path.relpath(path, c)
+        return "C:\\" if rel == "." else "C:\\" + rel.replace("/", "\\")
     if volume == "/":
         return "Z:" + library
     host = rootfs()
@@ -1513,6 +1548,17 @@ def read_status(path):
     return None
 
 
+def read_text(path):
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return None
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return data.decode("utf-16", "replace").strip()
+    return data.decode("utf-8", "replace").strip()
+
+
 def summary(status):
     out = {key: status[key] for key in REPORTED if key in status}
     for key in ("download_current", "download_total"):
@@ -1534,16 +1580,17 @@ def agent_job(root, action, uid, product="", folder="", locale="enUS", country="
         emit("ERROR", "client")
         return 3
     windows = ""
-    if action == "install":
+    if action == "install" or (action in ("update", "uninstall") and folder):
         if not folder.startswith("/") or any(c in folder for c in '"\\\n'):
             emit("ERROR", "folder")
             return 2
-        try:
-            os.makedirs(folder, exist_ok=True)
-        except OSError as error:
-            say("%s not made: %s" % (folder, error))
-            emit("ERROR", "folder")
-            return 2
+        if action == "install":
+            try:
+                os.makedirs(folder, exist_ok=True)
+            except OSError as error:
+                say("%s not made: %s" % (folder, error))
+                emit("ERROR", "folder")
+                return 2
     told = None
     while True:
         processes = wine_processes(pfx)
@@ -1560,12 +1607,12 @@ def agent_job(root, action, uid, product="", folder="", locale="enUS", country="
         time.sleep(POLL if poll is None else poll)
     with lock:
         stop_leftovers(pfx)
-        if action == "install":
+        if action == "install" or (action in ("update", "uninstall") and folder):
             windows = install_path(root, folder)
         emit("STATE", "starting")
         base = os.path.join(CACHE, "agent-%s" % uid)
         os.makedirs(CACHE, exist_ok=True)
-        for suffix in (".json", ".game", ".form", ".error"):
+        for suffix in (".json", ".game", ".form", ".error", ".uid"):
             try:
                 os.unlink(base + suffix)
             except OSError:
@@ -1583,10 +1630,15 @@ def agent_job(root, action, uid, product="", folder="", locale="enUS", country="
             return 1
         seen = None
         mark = None
+        effective = None
         moved = time.monotonic()
         stalled = False
         while True:
             done = child.poll() is not None
+            if effective is None:
+                effective = read_text(base + ".uid")
+                if effective:
+                    emit("UID", effective)
             status = read_status(base + ".json")
             if status is not None and action != "uninstall":
                 brief = summary(status)
@@ -1632,8 +1684,13 @@ def agent_job(root, action, uid, product="", folder="", locale="enUS", country="
         if reason is None and action != "uninstall" and game.get("installed") is True \
                 and (game.get("playable") is True or status.get("state") == DONE_STATE):
             binary = ((game.get("binaries") or {}).get("game") or {}).get("relative_path", "")
-            emit("DONE", json.dumps({"install_dir": game.get("install_dir", windows), "exe": binary,
-                                     "version": game.get("local_version", "")}, sort_keys=True))
+            if effective is None:
+                effective = read_text(base + ".uid")
+            result = {"install_dir": game.get("install_dir", windows), "exe": binary,
+                      "version": game.get("local_version", "")}
+            if effective:
+                result["uid"] = effective
+            emit("DONE", json.dumps(result, sort_keys=True))
             say("%s %s in %s" % (uid, "updated" if action == "update" else "installed", game.get("install_dir", windows)))
             return 0
         if reason is None and action == "uninstall" and (game.get("installed") is False or answer == {}):
@@ -1663,11 +1720,13 @@ def main(argv):
         return agent_job(steam_root(), "install", argv[1], argv[2], os.path.normpath(argv[3]), argv[4], argv[5], argv[6])
     if action in ("agent-update", "agent-uninstall") and len(argv) == 2 and GAME_UID.fullmatch(argv[1]):
         return agent_job(steam_root(), action[len("agent-"):], argv[1])
+    if action in ("agent-update", "agent-uninstall") and len(argv) == 3 and GAME_UID.fullmatch(argv[1]) and argv[2].startswith("/"):
+        return agent_job(steam_root(), action[len("agent-"):], argv[1], folder=os.path.normpath(argv[2]))
     launching = action == "launch" and len(argv) == 2 and CODE.fullmatch(argv[1])
     getting = action == "install-game" and len(argv) == 2 and GAME_UID.fullmatch(argv[1])
     if not (launching or getting) and (action not in ("open", "install", "status") or len(argv) > 1):
         say("usage: droiddeck-battlenet [--library DIR] [open | install | status | launch CODE | install-game ID | "
-            "agent-install ID PRODUCT DIR LOCALE COUNTRY REGION | agent-update ID | agent-uninstall ID]")
+            "agent-install ID PRODUCT DIR LOCALE COUNTRY REGION | agent-update ID [DIR] | agent-uninstall ID [DIR]]")
         return 2
     root = steam_root()
     if action == "status":

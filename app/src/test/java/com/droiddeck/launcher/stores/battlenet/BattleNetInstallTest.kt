@@ -10,10 +10,16 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 import java.io.File
 import java.nio.file.Files
 import java.util.Locale
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28], manifest = Config.NONE)
 class BattleNetInstallTest {
     private val buildInfo = """
         Branch!STRING:0|Active!DEC:1|Build Key!HEX:16|CDN Key!HEX:16|Install Key!HEX:16|IM Size!DEC:4|Version!STRING:0|Product!STRING:0
@@ -63,13 +69,28 @@ class BattleNetInstallTest {
         assertEquals("USA" to "US", BattleNetInstall.country(Locale("en")))
     }
 
+    @Test fun theInstallUsesTheAccountRegionNotTheDeviceCountry() {
+        assertEquals("CHN" to "US", BattleNetInstall.installLocale("us", Locale.CHINA))
+        assertEquals("CHN" to "CN", BattleNetInstall.installLocale("cn", Locale.US))
+        assertEquals("USA" to "EU", BattleNetInstall.installLocale("eu", Locale.US))
+    }
+
     @Test fun everyStoreTitleWithAProductInstallsHeadless() {
         val products = BattleNet.TITLES.mapNotNull { it.product }
         assertTrue(products.all { Regex("[a-z0-9_]{1,32}").matches(it) })
         assertTrue(BattleNetInstall.headless(CatalogItem(Store.BATTLENET, "gryphon", "Warcraft Rumble", null)))
         assertEquals("hsb", BattleNetInstall.product("hs_beta"))
         assertEquals("d3", BattleNetInstall.product("diablo3_enus"))
-        assertFalse(BattleNetInstall.headless(CatalogItem(Store.BATTLENET, "d3cn", "Diablo III", null)))
+        assertEquals("d3cn", BattleNetInstall.product("d3cn"))
+        assertEquals("osic", BattleNetInstall.product("osic"))
+        assertEquals("s2c", BattleNetInstall.product("s2_cn"))
+        assertEquals("anbs", BattleNetInstall.product("anbs_cn"))
+        assertEquals("d3cn", BattleNetInstall.product("diablo3", "cn"))
+        assertEquals("osic", BattleNetInstall.product("osi", "cn"))
+        assertEquals("s2c", BattleNetInstall.product("s2", "cn"))
+        assertEquals("anbs", BattleNetInstall.product("anbs", "cn"))
+        assertEquals("d3", BattleNetInstall.product("diablo3", "us"))
+        assertTrue(BattleNetInstall.headless(CatalogItem(Store.BATTLENET, "d3cn", "Diablo III", null)))
         assertFalse(BattleNetInstall.headless(CatalogItem(Store.EPIC, "gryphon", "Warcraft Rumble", null)))
     }
 
@@ -78,9 +99,113 @@ class BattleNetInstallTest {
         try {
             BattleNetInstall.check("gryphon", folder, false)
             BattleNetInstall.checks.submit {}.get()
-            assertFalse(synchronized(BattleNetInstall.checkedAt) { "gryphon" in BattleNetInstall.checkedAt })
+            assertFalse(synchronized(BattleNetInstall.checkedAt) {
+                BattleNetInstall.updateKey("gryphon", folder) in BattleNetInstall.checkedAt
+            })
         } finally {
             folder.deleteRecursively()
+        }
+    }
+
+    @Test fun aFailedVersionCheckKeepsAKnownUpdateAndTriesAgain() {
+        val folder = Files.createTempDirectory("bnet").toFile()
+        val key = BattleNetInstall.updateKey("gryphon", folder)
+        try {
+            File(folder, BattleNetInstall.BUILD_INFO).writeText(buildInfo)
+            BattleNetInstall.updates[key] = true
+            BattleNetInstall.check("gryphon", folder, true) { throw java.io.IOException("offline") }
+            BattleNetInstall.checks.submit {}.get()
+            ShadowLooper.idleMainLooper()
+            assertEquals(true, BattleNetInstall.updates[key])
+            assertFalse(synchronized(BattleNetInstall.checkedAt) { key in BattleNetInstall.checkedAt })
+        } finally {
+            BattleNetInstall.updates.remove(key)
+            synchronized(BattleNetInstall.checkedAt) { BattleNetInstall.checkedAt.remove(key) }
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test fun anUpToDateVersionCheckClearsAKnownUpdate() {
+        val folder = Files.createTempDirectory("bnet").toFile()
+        val key = BattleNetInstall.updateKey("gryphon", folder)
+        try {
+            File(folder, BattleNetInstall.BUILD_INFO).writeText(buildInfo)
+            BattleNetInstall.updates[key] = true
+            BattleNetInstall.check("gryphon", folder, true) { versions.replace("f00d008a3535d8ea978949a90d9873e6", "e474008a3535d8ea978949a90d9873e6") }
+            BattleNetInstall.checks.submit {}.get()
+            ShadowLooper.idleMainLooper()
+            assertNull(BattleNetInstall.updates[key])
+            assertTrue(synchronized(BattleNetInstall.checkedAt) { key in BattleNetInstall.checkedAt })
+        } finally {
+            BattleNetInstall.updates.remove(key)
+            synchronized(BattleNetInstall.checkedAt) { BattleNetInstall.checkedAt.remove(key) }
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test fun aLocalBuildChangeDuringACheckRechecksTheNewBuild() {
+        val folder = Files.createTempDirectory("bnet").toFile()
+        val key = BattleNetInstall.updateKey("gryphon", folder)
+        try {
+            val file = File(folder, BattleNetInstall.BUILD_INFO)
+            file.writeText(buildInfo)
+            BattleNetInstall.updates[key] = true
+            var fetches = 0
+            BattleNetInstall.check("gryphon", folder, true) {
+                fetches++
+                file.writeText(buildInfo.replace("e474008a3535d8ea978949a90d9873e6", "a".repeat(32)))
+                versions
+            }
+            BattleNetInstall.checks.submit {}.get()
+            ShadowLooper.idleMainLooper()
+            assertEquals(2, fetches)
+            assertEquals(true, BattleNetInstall.updates[key])
+            assertTrue(synchronized(BattleNetInstall.checkedAt) { key in BattleNetInstall.checkedAt })
+        } finally {
+            BattleNetInstall.updates.remove(key)
+            synchronized(BattleNetInstall.checkedAt) { BattleNetInstall.checkedAt.remove(key) }
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test fun aBuildThatKeepsChangingIsNotCheckedForever() {
+        val folder = Files.createTempDirectory("bnet").toFile()
+        val key = BattleNetInstall.updateKey("gryphon", folder)
+        try {
+            val file = File(folder, BattleNetInstall.BUILD_INFO)
+            file.writeText(buildInfo)
+            BattleNetInstall.updates[key] = true
+            var fetches = 0
+            BattleNetInstall.check("gryphon", folder, true) {
+                fetches++
+                file.writeText(buildInfo.replace("e474008a3535d8ea978949a90d9873e6", (if (fetches == 1) "a" else "b").repeat(32)))
+                versions
+            }
+            BattleNetInstall.checks.submit {}.get()
+            ShadowLooper.idleMainLooper()
+            assertEquals(2, fetches)
+            assertNull(BattleNetInstall.updates[key])
+            assertFalse(synchronized(BattleNetInstall.checkedAt) { key in BattleNetInstall.checkedAt })
+        } finally {
+            BattleNetInstall.updates.remove(key)
+            synchronized(BattleNetInstall.checkedAt) { BattleNetInstall.checkedAt.remove(key) }
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test fun updateStateIsSeparateForEachInstallFolder() {
+        val one = Files.createTempDirectory("bnet-one").toFile()
+        val two = Files.createTempDirectory("bnet-two").toFile()
+        try {
+            val first = BattleNetInstall.updateKey("diablo3", one)
+            val second = BattleNetInstall.updateKey("diablo3", two)
+            assertFalse(first == second)
+            BattleNetInstall.updates[first] = true
+            assertNull(BattleNetInstall.updates[second])
+            BattleNetInstall.updates.remove(first)
+        } finally {
+            one.deleteRecursively()
+            two.deleteRecursively()
         }
     }
 
@@ -93,12 +218,75 @@ class BattleNetInstallTest {
         assertEquals(BattleNetInstall.Step.APPLYING, BattleNetInstall.step(1004, 1000, 0, 0))
     }
 
+    @Test fun anUpdateFallbackWithoutARegistrationKeepsAKnownUpdate() {
+        val folder = Files.createTempDirectory("bnet").toFile()
+        val key = BattleNetInstall.updateKey("wow", folder)
+        val game = InstalledStoreGame(StoreGameSidecar(Store.BATTLENET, "wow", "World of Warcraft", "Wow.exe"), folder)
+        try {
+            BattleNetInstall.updates[key] = true
+            BattleNetInstall.updateAgent(org.robolectric.RuntimeEnvironment.getApplication(), game)
+            assertTrue(BattleNetInstall.updates[key] == true)
+        } finally {
+            BattleNetInstall.updates.remove(key)
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test fun cancellingAnAttemptThatNeverRanLeavesItsFolderAlone() {
+        val folder = Files.createTempDirectory("bnet-cancel").toFile()
+        val item = CatalogItem(Store.BATTLENET, "wow_classic", "World of Warcraft Classic", null)
+        val cleanup = BattleNetInstall.Cleanup().apply {
+            effectiveUid = "wow_classic"
+            registrationsBefore = emptySet()
+            agentStarted = true
+        }
+        try {
+            BattleNetInstaller(org.robolectric.RuntimeEnvironment.getApplication(), item, folder, false, cleanup).cancel(deleteFiles = true)
+            assertTrue(folder.isDirectory)
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test fun cancellingAfterAFailedAttemptLeavesItsFolderAlone() {
+        val folder = Files.createTempDirectory("bnet-failed").toFile()
+        val item = CatalogItem(Store.BATTLENET, "wow_classic", "World of Warcraft Classic", null)
+        val installer = BattleNetInstaller(org.robolectric.RuntimeEnvironment.getApplication(), item, folder, false)
+        try {
+            runCatching { installer.run(com.droiddeck.launcher.stores.download.DownloadQueue.JobHandle("k", java.util.concurrent.atomic.AtomicBoolean(false))) }
+            installer.cancel(deleteFiles = true)
+            assertTrue(folder.isDirectory)
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test fun cancellationCleanupIsCollectedByStoreInstalls() {
+        val folder = Files.createTempDirectory("bnet-cancel-collect").toFile()
+        val item = CatalogItem(Store.BATTLENET, "wow_classic", "World of Warcraft Classic", null)
+        val installer = BattleNetInstaller(org.robolectric.RuntimeEnvironment.getApplication(), item, folder, false)
+        try {
+            val active = BattleNetInstaller::class.java.getDeclaredField("active").apply { isAccessible = true }.get(installer)
+                as java.util.concurrent.atomic.AtomicBoolean
+            active.set(true)
+            val threads = com.droiddeck.launcher.stores.StoreInstalls.collectingDiscards { installer.cancel(deleteFiles = true) }
+            assertEquals(1, threads.size)
+            val ended = BattleNetInstaller::class.java.getDeclaredField("ended").apply { isAccessible = true }.get(installer)
+                as java.util.concurrent.CountDownLatch
+            ended.countDown()
+            threads.forEach { it.join(5000) }
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
     @Test fun aSavedUpdateComesBackAsAnUpdateOfItsOwnFolder() {
         val folder = File("/data/Games/Stores/Battle.net/World of Warcraft")
         val game = InstalledStoreGame(StoreGameSidecar(Store.BATTLENET, "wow", "World of Warcraft", "Wow.exe"), folder)
         val item = BattleNetInstall.updateItem(game, "wow_enus")
         assertEquals("wow_enus", item.extra[BattleNetInstall.INSTALL_UID])
-        assertEquals(folder, BattleNetInstall.updateFolder(item))
+        assertEquals(folder.canonicalPath, BattleNetInstall.updateFolder(item)!!.canonicalPath)
+        assertEquals(folder.canonicalPath, File(item.extra[BattleNetInstall.AGENT_FOLDER]!!).canonicalPath)
         assertNull(BattleNetInstall.updateFolder(CatalogItem(Store.BATTLENET, "wow", "World of Warcraft", null)))
     }
 }
