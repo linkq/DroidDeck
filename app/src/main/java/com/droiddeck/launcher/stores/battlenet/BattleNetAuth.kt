@@ -165,7 +165,10 @@ object BattleNetAuth {
         val tickets = if (sameAccount) old?.optJSONObject("tickets") ?: JSONObject() else JSONObject()
         val region = regionOf(ticket)
         val slot = ticketKey(region, code)
-        tickets.put(slot, JSONObject().put("st", ticket).put("at", System.currentTimeMillis()))
+        val entry = JSONObject().put("st", ticket).put("at", System.currentTimeMillis())
+        tickets.put(slot, entry)
+        // Older launchers look tickets up by the plain code key; keep the alias so a rollback still finds the game's ticket.
+        tickets.put(code, entry)
         val tag = battleTag ?: old?.optString("battle_tag")?.takeIf { sameAccount && it.isNotEmpty() }.orEmpty()
         val record = JSONObject().put("kind", KIND).put("region", region).put("account", account).put("battle_tag", tag)
             .put("display_name", tag.ifEmpty { app.getString(R.string.bnet_name) }).put("tickets", tickets)

@@ -174,6 +174,16 @@ class BattleNetNativeTest {
         assertNull(BattleNetAuth.ticket(account, "eu", "S2"))
     }
 
+    @Test fun ticketsAlsoKeepThePlainCodeKeyAnOlderLauncherReads() {
+        val other = "US-fedcba9876543210fedcba9876543210-123456789"
+        assertTrue(BattleNetAuth.save(context, ticket, "WoW"))
+        assertTrue(BattleNetAuth.save(context, other, "S1"))
+        val raw = com.droiddeck.launcher.stores.StoreAccounts.read(context, Store.BATTLENET)!!.getJSONObject("tickets")
+        assertEquals(ticket, raw.getJSONObject("WoW").getString("st"))
+        assertEquals(other, raw.getJSONObject("S1").getString("st"))
+        assertEquals(ticket, raw.getJSONObject("us:WoW").getString("st"))
+    }
+
     @Test fun aGameNeedsATicketFromItsOwnRegion() {
         val suffix = ticket.substringAfterLast('-')
         val cn = "CN-fedcba9876543210fedcba9876543210-$suffix"
