@@ -56,9 +56,12 @@ object BattleNetLaunch {
         val title = BattleNet.title(id) ?: return JSONObject().put("ok", false).put("reason", "unknown-game")
         val user = request.optString("user").takeIf { USER.matches(it) } ?: "steamuser"
         val account = BattleNetAuth.account(app) ?: return JSONObject().put("ok", false).put("reason", "signed-out")
-        if (request.optString("prefix") != BattleNet.APP_ID.toString()) return JSONObject().put("ok", false).put("reason", "no-installation")
         val folder = AddedGames.hostPath(app, request.optString("folder"))?.takeIf { it.isDirectory }
             ?: return JSONObject().put("ok", false).put("reason", "no-installation")
+        val prefix = request.optString("prefix")
+        if (prefix != BattleNet.APP_ID.toString() &&
+            prefix != com.droiddeck.launcher.session.SessionPrefs.storedAddedGameAppId(app, folder.absolutePath)?.toString())
+            return JSONObject().put("ok", false).put("reason", "no-installation")
         val sidecar = StoreGameSidecar.read(folder)?.takeIf {
             it.store == Store.BATTLENET && BattleNet.sameTitle(it.id, title.uid) && it.isInstalled
         } ?: return JSONObject().put("ok", false).put("reason", "no-installation")

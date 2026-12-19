@@ -155,6 +155,15 @@ class BattleNetNativeTest {
             .put("folder", "/root/Games/Battle.net/$id").put("prefix", prefix)
     }
 
+    @Test fun aLaunchAcceptsTheGamesOwnSteamPrefix() {
+        assertTrue(BattleNetAuth.save(context, ticket, "S2"))
+        val request = launchRequest("s2", "us")
+        val folder = java.io.File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context), "root/Games/Battle.net/s2")
+        com.droiddeck.launcher.session.SessionPrefs.addedGameAppId(context, folder.absolutePath, 2319320915L)
+        request.put("prefix", "2319320915")
+        assertTrue(BattleNetLaunch.prepare(context, request).optBoolean("ok"))
+    }
+
     @Test fun aSignInOlderThanOneAlreadyKeptIsRefused() {
         val base = System.nanoTime()
         assertTrue(BattleNetAuth.save(context, ticket, "WoW", claim = base + 2))
