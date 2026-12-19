@@ -1,7 +1,10 @@
 package com.droiddeck.launcher.stores.battlenet
 
 import android.content.Context
+import com.droiddeck.launcher.frontend.AddedGames
 import com.droiddeck.launcher.runtime.BattleNet
+import com.droiddeck.launcher.stores.Store
+import com.droiddeck.launcher.stores.StoreGameSidecar
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -44,18 +47,30 @@ object BattleNetLaunch {
         return out
     }
 
+    private val REGIONS = setOf("us", "eu", "kr", "cn")
+    private val LOCALE = Regex("^[a-z]{2}[A-Z]{2}$")
+
     fun prepare(context: Context, request: JSONObject): JSONObject {
         val app = context.applicationContext
         val id = request.optString("id")
         val title = BattleNet.title(id) ?: return JSONObject().put("ok", false).put("reason", "unknown-game")
         val user = request.optString("user").takeIf { USER.matches(it) } ?: "steamuser"
         val account = BattleNetAuth.account(app) ?: return JSONObject().put("ok", false).put("reason", "signed-out")
-        val branch = request.optString("region").lowercase(Locale.ROOT)
-        val region = branch.takeIf { it in setOf("us", "eu", "kr", "cn") }
-            ?: account.region.ifEmpty { BattleNetAuth.defaultRegion() }
+        if (request.optString("prefix") != BattleNet.APP_ID.toString()) return JSONObject().put("ok", false).put("reason", "no-installation")
+        val folder = AddedGames.hostPath(app, request.optString("folder"))?.takeIf { it.isDirectory }
+            ?: return JSONObject().put("ok", false).put("reason", "no-installation")
+        val sidecar = StoreGameSidecar.read(folder)?.takeIf {
+            it.store == Store.BATTLENET && BattleNet.sameTitle(it.id, title.uid) && it.isInstalled
+        } ?: return JSONObject().put("ok", false).put("reason", "no-installation")
+        val recorded = sidecar.extra[BattleNetDownload.REGION]?.lowercase(Locale.ROOT)?.takeIf { it in REGIONS }
+            ?: return JSONObject().put("ok", false).put("reason", "no-region")
+        val requested = request.optString("region").lowercase(Locale.ROOT)
+        if (requested.isNotEmpty() && requested != recorded) return JSONObject().put("ok", false).put("reason", "region-mismatch")
+        val region = recorded
         val game = BattleNet.identity(title, region)
         val ticket = BattleNetAuth.launchTicket(account, game.code, region) ?: return JSONObject().put("ok", false).put("reason", "no-ticket")
-        val locale = request.optString("locale").takeIf { it.matches(Regex("^[a-z]{2}[A-Z]{2}$")) }
+        val locale = sidecar.extra[BattleNetDownload.LOCALE]?.takeIf { LOCALE.matches(it) }
+            ?: request.optString("locale").takeIf { LOCALE.matches(it) }
             ?: if (region == "cn") "zhCN" else BattleNetInstall.localeTag(app)
         val country = account.country.ifEmpty { if (region == "cn") "CHN" else BattleNetInstall.country(Locale.getDefault()).first }
         val values = values(ticket, account.email, country, locale, user, System.currentTimeMillis() / 1000)

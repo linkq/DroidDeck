@@ -225,21 +225,64 @@ class BattleNetTest {
         assertEquals("wow_classic", com.droiddeck.launcher.stores.battlenet.BattleNetInstall.installUid(context, game))
     }
 
-    @Test fun anInstallUidFindsEveryGameInASharedRoot() {
+    @Test fun anInstallUidFindsEveryGameInASharedRootAndItsFlavorFolder() {
         val pfx = File(BattleNet.prefix(context), "pfx").apply { mkdirs() }
         val folder = File(pfx, "drive_c/Games/World of Warcraft").apply { mkdirs() }
+        val child = File(folder, "_classic_era_").apply { mkdirs() }
         File(pfx, "drive_c/ProgramData/Battle.net/Agent").mkdirs()
         File(pfx, "drive_c/ProgramData/Battle.net/Agent/product.db").writeBytes(message(
             field(1, message(field(1, "wow_classic"), field(2, "wow_classic"), field(3, message(field(1, "C:/Games/World of Warcraft"))))),
             field(1, message(field(1, "wow_classic_era"), field(2, "wow_classic_era"), field(3, message(field(1, "C:/Games/World of Warcraft"))))),
         ))
-        val game = com.droiddeck.launcher.stores.InstalledStoreGame(
-            com.droiddeck.launcher.stores.StoreGameSidecar(
-                com.droiddeck.launcher.stores.Store.BATTLENET, "wow_classic_era", "World of Warcraft Classic", "WowClassic.exe",
-            ),
-            folder,
+        val sidecar = com.droiddeck.launcher.stores.StoreGameSidecar(
+            com.droiddeck.launcher.stores.Store.BATTLENET, "wow_classic_era", "World of Warcraft Classic", "WowClassic.exe",
         )
+        val game = com.droiddeck.launcher.stores.InstalledStoreGame(sidecar, folder)
         assertEquals("wow_classic_era", com.droiddeck.launcher.stores.battlenet.BattleNetInstall.installUid(context, game))
+        val flavorGame = com.droiddeck.launcher.stores.InstalledStoreGame(sidecar, child)
+        assertEquals("wow_classic_era", com.droiddeck.launcher.stores.battlenet.BattleNetInstall.installUid(context, flavorGame))
+        assertEquals(folder, com.droiddeck.launcher.stores.battlenet.BattleNetInstall.agentFolderFor(context, "wow_classic_era", child))
+    }
+
+    @Test fun registrationsKeepEveryFolderOfAGameAndCollapseADuplicateEntry() {
+        val pfx = File(BattleNet.prefix(context), "pfx").apply { mkdirs() }
+        val one = File(pfx, "drive_c/Games/Wow One").apply { mkdirs() }
+        val two = File(pfx, "drive_c/Games/Wow Two").apply { mkdirs() }
+        File(pfx, "drive_c/ProgramData/Battle.net/Agent").mkdirs()
+        File(pfx, "drive_c/ProgramData/Battle.net/Agent/product.db").writeBytes(message(
+            field(1, message(field(1, "wow_classic"), field(2, "wow_classic"), field(3, message(field(1, "C:/Games/Wow One"))))),
+            field(1, message(field(1, "wow_classic"), field(2, "wow_classic"), field(3, message(field(1, "C:/Games/Wow Two"))))),
+        ))
+        File(pfx, "system.reg").writeText(
+            """
+            WINE REGISTRY Version 2
+            [Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Uninstall\World of Warcraft Classic] 1760380001
+            "InstallLocation"="C:\\Games\\Wow One"
+            "UninstallString"="\"C:\\ProgramData\\Battle.net\\Agent\\Blizzard Uninstaller.exe\" --lang=enUS --uid=wow_classic"
+            """.trimIndent(),
+        )
+        val found = BattleNet.registrations(context)!!.filter { it.uid == "wow_classic" }
+        assertEquals(2, found.size)
+        assertEquals(setOf(one.canonicalPath, two.canonicalPath), found.map { it.folder.canonicalPath }.toSet())
+        assertEquals(listOf("wow_classic"), BattleNet.registrationsIn(context, one)?.map { it.first })
+    }
+
+    @Test fun anAdoptedRootMatchesAnyRegistrationInItsFolder() {
+        val pfx = File(BattleNet.prefix(context), "pfx").apply { mkdirs() }
+        val root = File(pfx, "drive_c/Games/World of Warcraft").apply { mkdirs() }
+        File(pfx, "drive_c/ProgramData/Battle.net/Agent").mkdirs()
+        File(pfx, "drive_c/ProgramData/Battle.net/Agent/product.db").writeBytes(message(
+            field(1, message(field(1, "wow_classic"), field(2, "wow_classic"), field(3, message(field(1, "C:/Games/World of Warcraft"))))),
+            field(1, message(field(1, "wow_classic_era"), field(2, "wow_classic_era"), field(3, message(field(1, "C:/Games/World of Warcraft"))))),
+        ))
+        com.droiddeck.launcher.stores.StoreGameSidecar(
+            com.droiddeck.launcher.stores.Store.BATTLENET, "wow_classic_era", "World of Warcraft Classic", "WowClassic.exe",
+        ).write(root)
+        val game = BattleNet.games(context).single()
+        assertEquals("wow_classic", game.uid)
+        val backend = com.droiddeck.launcher.stores.battlenet.BattleNetBackend
+        assertTrue(backend.adopted(context, game))
+        assertEquals(root, backend.adoptedFolder(context, game))
     }
 
     @Test fun onlyANewRegistrationInTheFolderCanBeUninstalled() {

@@ -149,9 +149,8 @@ object BattleNetLibrary {
         }
         val pageId = if (json.isNull("accountId")) "" else json.opt("accountId")?.toString().orEmpty()
         if (saved == null || !webAccountMatches(saved.accountId, pageId)) {
-            StoresState.logLine("battlenet: the account page answered for a different account; clearing its session")
+            StoresState.logLine("battlenet: the account page answered for a different account; ignoring its response")
             cached = null
-            BattleNetAuth.forget {}
             return null
         }
         val games = json.optJSONObject("games")?.optJSONArray("gameAccounts")

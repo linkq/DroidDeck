@@ -1870,22 +1870,31 @@ class AgentJobTest(Harness):
                          ["agent-install", "gryphon", "Gry phon", "/g", "enUS", "USA", "US"],
                          ["agent-install", "gryphon", "gryphon", "/g", "english", "USA", "US"],
                          ["agent-update"], ["agent-uninstall", "Gryphon"],
+                         ["agent-update", "gryphon", "relative/dir"],
                          ["agent-uninstall", "gryphon", "relative/dir"]):
                 with self.subTest(argv):
                     self.assertEqual(BNET["main"](argv), 2)
             self.assertEqual(BNET["main"](["agent-install", "gryphon", "gryphon", "/g/../g/Rumble", "enUS", "USA", "US"]), 0)
             self.assertEqual(BNET["main"](["agent-update", "wow_classic"]), 0)
+            self.assertEqual(BNET["main"](["agent-update", "wow_classic", "/g/../g/Rumble"]), 0)
             self.assertEqual(BNET["main"](["agent-uninstall", "wow_classic", "/g/../g/"]), 0)
         self.assertEqual(calls, [
             (("install", "gryphon", "gryphon", os.path.normpath("/g/Rumble"), "enUS", "USA", "US"), {}),
             (("update", "wow_classic"), {}),
+            (("update", "wow_classic"), {"folder": os.path.normpath("/g/Rumble")}),
             (("uninstall", "wow_classic"), {"folder": os.path.normpath("/g")}),
         ])
 
-    def test_an_uninstall_checks_the_folder_the_agent_reports(self):
+    def test_an_update_and_uninstall_check_the_folder_the_agent_reports(self):
         script = BNET["AGENT_SCRIPT"]
         self.assertIn('var actual = field(s, "install_dir");', script)
         self.assertIn("if (norm(actual) != norm(dir))", script)
+        self.assertIn("function update() {\n  verify();", script)
+        self.assertIn("function uninstall() {\n  verify();", script)
+
+    def test_a_china_job_uses_the_china_repository_even_if_the_agent_reports_another_region(self):
+        script = BNET["AGENT_SCRIPT"]
+        self.assertIn('if (region == "CN") zone = "cn";', script)
 
 
 class BattleNetFormTest(Temp):

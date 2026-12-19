@@ -281,24 +281,26 @@ object BattleNetBackend : StoreBackend {
         } + adoptedInstalls(context)).distinctBy { it.folder.absolutePath }
 
     /** The sidecar the store engine keeps for a game the Agent lists, and its folder: the game's own or the root above. */
-    private fun adoption(game: BattleNet.Game): Pair<StoreGameSidecar, java.io.File>? =
+    private fun adoption(context: Context, game: BattleNet.Game): Pair<StoreGameSidecar, java.io.File>? =
         generateSequence(game.folder) { it.parentFile }.take(2).firstNotNullOfOrNull { folder ->
             // The one rule for hiding the Agent's entry and for publishing the engine's: a finished
             // or updating record of this game. A record of an install that never finished hides nothing.
             StoreGameSidecar.read(folder)?.takeIf {
-                it.store == store && BattleNet.sameTitle(it.id, game.uid) && (it.isInstalled || it.state == StoreGameSidecar.STATE_UPDATING)
+                it.store == store && (it.isInstalled || it.state == StoreGameSidecar.STATE_UPDATING) &&
+                    (BattleNet.sameTitle(it.id, game.uid) ||
+                        BattleNet.registrationsIn(context, folder).orEmpty().any { (_, title) -> BattleNet.sameTitle(it.id, title.uid) })
             }?.let { it to folder }
         }
 
     /** Whether the store engine installed or adopted this game the Agent lists (its sidecar names this game, not just the store). */
-    internal fun adopted(game: BattleNet.Game): Boolean = adoption(game) != null
+    internal fun adopted(context: Context, game: BattleNet.Game): Boolean = adoption(context, game) != null
 
-    internal fun adoptedFolder(game: BattleNet.Game): java.io.File? = adoption(game)?.second
+    internal fun adoptedFolder(context: Context, game: BattleNet.Game): java.io.File? = adoption(context, game)?.second
 
     /** Adopted games live where the Agent put them, outside the store folders the folder scans walk. */
     internal fun adoptedInstalls(context: Context): List<InstalledStoreGame> {
         if (!BattleNet.installed(context)) return emptyList()
-        return BattleNet.games(context).mapNotNull(::adoption).map { (sidecar, folder) -> InstalledStoreGame(sidecar, folder) }
+        return BattleNet.games(context).mapNotNull { adoption(context, it) }.map { (sidecar, folder) -> InstalledStoreGame(sidecar, folder) }
     }
 
     override fun loadShelves(context: Context, force: Boolean) {
@@ -354,7 +356,7 @@ object BattleNetBackend : StoreBackend {
     }
 
     fun installed(context: Context): List<BattleNet.Game> =
-        if (BattleNet.installed(context)) BattleNet.games(context).filterNot(::adopted) else emptyList()
+        if (BattleNet.installed(context)) BattleNet.games(context).filterNot { adopted(context, it) } else emptyList()
 
     fun installedGames(context: Context): List<InstalledStoreGame> = installed(context).map { game ->
         val art = BattleNet.art(context, game.title)

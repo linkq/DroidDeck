@@ -244,7 +244,7 @@ object BattleNet {
             val found = title(uid) ?: products[uid.lowercase()]?.let(::titleForProduct) ?: return@mapNotNull null
             val folder = hostFolder(context, path) ?: return@mapNotNull null
             Registration(uid, found, folder)
-        }.distinctBy { it.uid.lowercase() }
+        }.distinctBy { it.uid.lowercase() to folderKey(it.folder) }
     }
 
     /**
@@ -252,7 +252,9 @@ object BattleNet {
      * [games] keeps one copy per launch code, so a second copy in another folder is looked up directly.
      */
     internal fun registrationsIn(context: Context, folder: File): List<Pair<String, Title>>? =
-        registrations(context)?.filter { it.folder.absolutePath == folder.absolutePath }?.map { it.uid to it.title }
+        registrations(context)?.filter { folderKey(it.folder) == folderKey(folder) }?.map { it.uid to it.title }
+
+    private fun folderKey(file: File): String = runCatching { file.canonicalFile.absolutePath }.getOrDefault(file.absolutePath)
 
     fun games(context: Context): List<Game> {
         val pfx = File(prefix(context), "pfx")

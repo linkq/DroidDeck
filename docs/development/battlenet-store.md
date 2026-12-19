@@ -12,7 +12,7 @@ the store falls back to it entirely.
 | Sign-in | `BattleNetAuth.kt`, `BattleNetLogin.kt` | Two sessions in the store login WebView. First the account pages (`account.battle.net/oauth2/authorization/account-settings`), which the library reads; once they show the account (a Google sign-in lands on the bare `account.battle.net/` and moves on inside the page), the ticket login (`https://<region>.battle.net/login/en/?externalChallenge=login&app=WoW`). That ends on `http://localhost:0/?ST=<REGION>-<32 hex>-<account id>`, the ticket a Blizzard game takes from the Battle.net app. China's ticket login shares the account-page host (`https://account.battlenet.com.cn/login/zh/?...`), so it issues the ticket in one step; the library read then submits the NetEase button on the account OAuth page and, on the NetEase OAuth page, the saved account's quick sign-in button, and logs when the pages do not name the BattleTag. |
 | Tickets | `BattleNetTicketLogin.kt`, game page "Sign in to <title>" | A game accepts only a ticket issued for its own code, and Blizzard issues one only when a login for that code is submitted: with a live session the ticket page redirects to the account overview instead, so tickets cannot be fetched silently. When Blizzard answers a game's login with the account overview anyway, the game's own cookies are cleared and the login opened once more; if the overview comes back again the sign-in reports that it could not be verified. China's Diablo III logs in under the `D3` app code (it rejects `D3CN`), and the ticket is kept under the `D3CN` install code; its launch options are written under `D3`, the key the game reads. A native install offers its sign-in from its page even when no account is signed in. Each game is signed in once from its page; tickets are kept per region and code, and a game without its own starts with the newest of its region. Some codes get the login with Google (WoW, WTCG on `identity.battle.net`), others the password-only page (S1). |
 | Catalog | `runtime/BattleNet.kt` `TITLES` | The installable titles: install uid, launch code, product code, flavor folder. |
-| Library | `BattleNetLibrary.kt` | The account's game list from the account pages, with the web cookies, matched to the titles by name. The page's account id must be the saved ticket's account before anything is kept or published; otherwise its sessions are cleared. Installed games are always listed. |
+| Library | `BattleNetLibrary.kt` | The account's game list from the account pages, with the web cookies, matched to the titles by name. The page's account id must be the saved ticket's account before anything is kept or published; otherwise the response is ignored and the saved sessions are left alone. Installed games are always listed. |
 | Downloads | Rust `src/battlenet/` in `libdroiddeckstores.so`, `BattleNetDownload.kt` | TACT from Blizzard's CDN into the folder layout the Battle.net Agent writes (below). |
 | Updates | `BattleNetInstall.check` | Compares `.build.info`'s build key with the version service. Update reruns the install: storage files already present are skipped, loose files are compared by MD5. |
 | Launch, app | `BattleNetLaunch.kt`, `WineDpapi.kt` | Answers `battlenet-launch` with the launch options as `[name, "sz" \| "hex", value]`, the protected ones protected the way Wine's DPAPI protects them for the prefix's Windows user. |
@@ -64,7 +64,7 @@ parser:
 
 A folder the Agent already installed into (same name under the Battle.net store folder) is adopted:
 the engine appends to its storage, and from then on the sidecar's launch is used.
-Adoption is per game: the sidecar's id must name the game the Agent lists, so a retail record does not hide
+Adoption is per game: the sidecar's id must name the game or one of the registrations in that folder, so a retail record does not hide
 Classic. An adopted folder may lie outside the store folders (the Agent's own location), so the
 sidecars of the games the Agent lists are read directly. A root that holds more than one product (WoW's
 `.build.info` lists several) is never installed into or updated by the engine; removing it forgets the game's
@@ -118,11 +118,16 @@ ships. The user is the prefix's (`steamuser` under Proton), which the guest repo
 - Index entries past where an archive now ends are dropped when storage reopens and when indexes are
   written. Archives with no index and no journal are never removed.
 - Publishing a build (indexes, `.build.info`) first checks for a cancel and marks an update as one.
-- A launch whose old launch-options cannot be replaced or cleared does not start.
+- A launch whose old launch-options cannot be replaced or cleared does not start. Launch options are answered
+  only for an installed record in the Battle.net prefix, with the region from that record; another prefix or a
+  different requested region is refused.
 - The engine owns a folder only through a finished or updating record; an unfinished one it began is
   cleaned up on cancel, a build with no record of the engine's is the Agent's.
-- A cancelled Agent install is uninstalled only for a uid that gained a new registration in its folder
-  during that job and when the Agent reports the same folder; otherwise it is left for Battle.net.
+- An Agent update or uninstall carries the registration's folder and the driver checks it against the folder
+  the Agent reports before acting.
+- A cancelled Agent install is uninstalled only while that attempt is still running, for a uid that gained a
+  new registration in its folder during that job and when the Agent reports the same folder; otherwise its
+  registration is left for Battle.net.
 
 ## Sources
 

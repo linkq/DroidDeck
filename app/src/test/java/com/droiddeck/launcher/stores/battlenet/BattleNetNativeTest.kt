@@ -144,6 +144,17 @@ class BattleNetNativeTest {
 
     private val context get() = org.robolectric.RuntimeEnvironment.getApplication()
 
+    private fun launchRequest(id: String, region: String, requested: String = region, prefix: String = BattleNet.APP_ID.toString()): JSONObject {
+        val title = BattleNet.title(id)!!
+        val folder = java.io.File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context), "root/Games/Battle.net/$id").apply { mkdirs() }
+        StoreGameSidecar(
+            Store.BATTLENET, title.uid, title.name, "Game.exe",
+            extra = mapOf(BattleNetDownload.REGION to region, BattleNetDownload.LOCALE to "zhCN"),
+        ).write(folder)
+        return JSONObject().put("id", id).put("region", requested).put("user", "steamuser")
+            .put("folder", "/root/Games/Battle.net/$id").put("prefix", prefix)
+    }
+
     @Test fun aSignInOlderThanOneAlreadyKeptIsRefused() {
         val base = System.nanoTime()
         assertTrue(BattleNetAuth.save(context, ticket, "WoW", claim = base + 2))
@@ -191,7 +202,7 @@ class BattleNetNativeTest {
         val cn = "CN-fedcba9876543210fedcba9876543210-$suffix"
         assertTrue(BattleNetAuth.save(context, ticket, "S2"))
         assertTrue(BattleNetAuth.save(context, cn, "WoW"))
-        val answer = BattleNetLaunch.prepare(context, JSONObject().put("id", "s2").put("region", "cn").put("user", "steamuser"))
+        val answer = BattleNetLaunch.prepare(context, launchRequest("s2", "cn"))
         assertTrue(answer.optBoolean("ok"))
         val values = answer.getJSONArray("values")
         val rows = (0 until values.length()).map { values.getJSONArray(it) }
@@ -199,6 +210,20 @@ class BattleNetNativeTest {
         val decoded = String(WineDpapi.unprotect(token.getString(2).chunked(2).map { it.toInt(16).toByte() }.toByteArray(), BattleNetLaunch.ENTROPY, "steamuser")!!)
         assertEquals(cn, decoded)
         assertEquals("CN", rows.first { it.getString(0) == "REGION" }.getString(2))
+    }
+
+    @Test fun aLaunchIsRefusedForAnotherPrefixRegionOrMissingInstall() {
+        assertTrue(BattleNetAuth.save(context, ticket, "S2"))
+        assertEquals("no-installation", BattleNetLaunch.prepare(context, launchRequest("s2", "us", prefix = "1")).getString("reason"))
+        assertEquals("region-mismatch", BattleNetLaunch.prepare(context, launchRequest("s2", "us", requested = "cn")).getString("reason"))
+        assertEquals("no-installation", BattleNetLaunch.prepare(context, JSONObject().put("id", "s2").put("user", "steamuser")).getString("reason"))
+        val folder = java.io.File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context), "root/Games/Battle.net/s2")
+        StoreGameSidecar(Store.BATTLENET, "s2", "StarCraft II", "SC2.exe").write(folder)
+        val request = JSONObject().put("id", "s2").put("user", "steamuser").put("region", "us")
+            .put("folder", "/root/Games/Battle.net/s2").put("prefix", BattleNet.APP_ID.toString())
+        assertEquals("no-region", BattleNetLaunch.prepare(context, request).getString("reason"))
+        folder.deleteRecursively()
+        assertEquals("no-installation", BattleNetLaunch.prepare(context, request).getString("reason"))
     }
 
     @Test fun theLaunchTicketComesFromTheRequestedRegion() {
@@ -410,7 +435,7 @@ class BattleNetNativeTest {
     @Test fun chinaDiabloLaunchOptionsGoUnderTheKeyTheGameReads() {
         val ticket = "CN-0123456789abcdef0123456789abcdef-987654321"
         assertTrue(BattleNetAuth.save(context, ticket, "D3CN"))
-        val answer = BattleNetLaunch.prepare(context, JSONObject().put("id", "diablo3").put("user", "steamuser"))
+        val answer = BattleNetLaunch.prepare(context, launchRequest("diablo3", "cn"))
         assertTrue(answer.optBoolean("ok"))
         assertEquals("D3", answer.getString("code"))
         val values = answer.getJSONArray("values")

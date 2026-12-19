@@ -98,8 +98,7 @@ object BattleNetInstall {
             Store.BATTLENET, item.id, item.title, cover = item.tallImageUrl ?: item.imageUrl,
             location = StoreInstallRoot.labelFor(app, folder),
         )
-        val cleanup = Cleanup()
-        DownloadQueue.enqueue(app, entry) { BattleNetInstaller(app, item, folder, update, cleanup) }
+        DownloadQueue.enqueue(app, entry) { BattleNetInstaller(app, item, folder, update) }
     }
 
     internal class Cleanup {
@@ -177,21 +176,21 @@ object BattleNetInstall {
     }
 
     internal fun updateAgent(app: Context, game: InstalledStoreGame) {
-        val uid = installUid(app, game)
-        if (uid == null) {
+        val registration = installRegistration(app, game)
+        if (registration == null) {
             Log.w(TAG, "no Battle.net install matches ${game.folder}")
             StoresState.logLine("Battle.net: no registration matches ${game.folder.name}; update it from Battle.net")
             return
         }
-        val item = updateItem(game, uid)
+        val item = updateItem(game, registration.uid, registration.folder)
         game.folder.parentFile?.parentFile?.let { com.droiddeck.launcher.stores.download.SavedQueue.remember(app, item, it) }
         enqueue(app, item, game.folder, update = true)
     }
 
-    internal fun updateItem(game: InstalledStoreGame, uid: String) = CatalogItem(
+    internal fun updateItem(game: InstalledStoreGame, uid: String, agentFolder: File = game.folder) = CatalogItem(
         Store.BATTLENET, game.sidecar.id, game.sidecar.title, game.sidecar.hero, tallImageUrl = game.sidecar.cover, owned = true,
         // Taken from the entry the update was started from, not the disk: a record of ours that is later missing is then a failure, not an adoption.
-        extra = mapOf(INSTALL_UID to uid, UPDATE_FOLDER to game.folder.absolutePath) +
+        extra = mapOf(INSTALL_UID to uid, UPDATE_FOLDER to game.folder.absolutePath, AGENT_FOLDER to agentFolder.absolutePath) +
             (if (!game.sidecar.extra[BattleNetDownload.PRODUCT].isNullOrEmpty()) mapOf(ENGINE_UPDATE to "1") else emptyMap()),
     )
 
@@ -202,6 +201,7 @@ object BattleNetInstall {
     internal const val ENGINE_UPDATE = "engineUpdate"
     internal const val INSTALL_UID = "installUid"
     internal const val UPDATE_FOLDER = "updateFolder"
+    internal const val AGENT_FOLDER = "agentFolder"
     internal const val STALLED = "stalled"
 
     private fun registeredFolder(registration: BattleNet.Registration): File =
@@ -212,12 +212,26 @@ object BattleNetInstall {
             } == true
         } ?: registration.folder
 
-    internal fun installUid(context: Context, game: InstalledStoreGame): String? {
+    private fun displayFolders(registration: BattleNet.Registration): List<File> {
+        val root = registeredFolder(registration)
+        val flavor = registration.title.flavor
+        return listOfNotNull(root, registration.folder, flavor?.let { File(root, it) }, flavor?.let { File(registration.folder, it) }).distinct()
+    }
+
+    internal fun installRegistration(context: Context, game: InstalledStoreGame): BattleNet.Registration? {
         val registrations = runCatching { BattleNet.registrations(context) }.getOrNull() ?: return null
-        val folder = game.folder.absolutePath
         return registrations.firstOrNull {
-            registeredFolder(it).absolutePath == folder && BattleNet.sameTitle(it.title.uid, game.sidecar.id)
-        }?.uid
+            BattleNet.sameTitle(it.title.uid, game.sidecar.id) && displayFolders(it).any { folder -> sameFolder(folder, game.folder) }
+        }
+    }
+
+    internal fun installUid(context: Context, game: InstalledStoreGame): String? = installRegistration(context, game)?.uid
+
+    internal fun agentFolderFor(context: Context, uid: String, folder: File): File? {
+        val registrations = runCatching { BattleNet.registrations(context) }.getOrNull() ?: return null
+        return registrations.firstOrNull {
+            it.uid.equals(uid, true) && displayFolders(it).any { candidate -> sameFolder(candidate, folder) }
+        }?.folder
     }
 
     internal fun registrationKeys(context: Context, folder: File): Set<String>? {
@@ -242,9 +256,9 @@ object BattleNetInstall {
 
     fun uninstall(context: Context, game: InstalledStoreGame): Boolean {
         if (product(game.sidecar.id) == null || !BattleNet.installed(context)) return false
-        val uid = installUid(context, game) ?: return false
-        val folder = AddedGames.guestPath(context.applicationContext, game.folder) ?: return false
-        val done = agentUninstall(context, uid, folder)
+        val registration = installRegistration(context, game) ?: return false
+        val folder = AddedGames.guestPath(context.applicationContext, registration.folder) ?: return false
+        val done = agentUninstall(context, registration.uid, folder)
         if (done) StoresState.post { StoresState.notifyLibraryChanged(context.applicationContext) }
         return done
     }
@@ -311,18 +325,29 @@ object BattleNetInstall {
             if (clearKnown) StoresState.post { updates.remove(key) }
         }
         checks.execute {
-            val local = runCatching { buildKey(File(folder, BUILD_INFO).readText()) }.getOrNull()
+            var local = runCatching { buildKey(File(folder, BUILD_INFO).readText()) }.getOrNull()
                 ?: return@execute retryLater()
-            val served = BattleNet.identity(title, local.first).product ?: return@execute retryLater()
-            val latest = runCatching { latestBuild(fetchText(versionsUrl(local.first, served)), local.first) }
-                .onFailure { Log.w(TAG, "versions of $served: ${it.javaClass.simpleName}") }.getOrNull()
-                ?: return@execute retryLater()
-            val current = runCatching { buildKey(File(folder, BUILD_INFO).readText()) }.getOrNull()
-                ?: return@execute retryLater()
-            if (current != local) return@execute retryLater(clearKnown = true)
-            val behind = latest != current.second
-            Log.i(TAG, "$id: ${if (behind) "update available" else "up to date"}")
-            StoresState.post { if (behind) updates[key] = true else updates.remove(key) }
+            var retries = 1
+            while (true) {
+                val served = BattleNet.identity(title, local.first).product ?: return@execute retryLater()
+                val latest = runCatching { latestBuild(fetchText(versionsUrl(local.first, served)), local.first) }
+                    .onFailure { Log.w(TAG, "versions of $served: ${it.javaClass.simpleName}") }.getOrNull()
+                    ?: return@execute retryLater()
+                val current = runCatching { buildKey(File(folder, BUILD_INFO).readText()) }.getOrNull()
+                    ?: return@execute retryLater()
+                if (current != local) {
+                    retryLater(clearKnown = true)
+                    if (retries-- <= 0) return@execute
+                    local = current
+                    continue
+                }
+                val behind = latest != current.second
+                Log.i(TAG, "$id: ${if (behind) "update available" else "up to date"}")
+                val at = System.currentTimeMillis()
+                synchronized(checkedAt) { checkedAt[key] = maxOf(checkedAt[key] ?: 0L, at) }
+                StoresState.post { if (behind) updates[key] = true else updates.remove(key) }
+                return@execute
+            }
         }
     }
 
@@ -373,16 +398,24 @@ internal class BattleNetInstaller(
     private val cleanup: BattleNetInstall.Cleanup = BattleNetInstall.Cleanup(),
 ) : DownloadQueue.DownloadJob {
     private val cancelled = AtomicBoolean(false)
-    private val started = AtomicBoolean(false)
+    private val active = AtomicBoolean(false)
     private val ended = java.util.concurrent.CountDownLatch(1)
+    @Volatile private var completed = false
     private var before = 0L
     private var kept = -1L
 
     override fun run(handle: DownloadQueue.JobHandle): String? {
-        started.set(true)
+        active.set(true)
+        completed = false
+        cleanup.effectiveUid = null
+        cleanup.registrationsBefore = null
+        cleanup.agentStarted = false
         try {
-            return if (cancelled.get()) null else work(handle)
+            val result = if (cancelled.get()) null else work(handle)
+            completed = result != null
+            return result
         } finally {
+            active.set(false)
             ended.countDown()
         }
     }
@@ -396,10 +429,13 @@ internal class BattleNetInstaller(
         val product = BattleNet.identity(title, zone).product ?: throw IllegalStateException(app.getString(R.string.bnet_dl_failed, item.id))
         val uid = item.extra[BattleNetInstall.INSTALL_UID] ?: BattleNet.installUid(title, zone)
         if (!update) folder.mkdirs()
-        val guest = AddedGames.guestPath(app, folder) ?: throw IllegalStateException(app.getString(R.string.bnet_dl_failed, folder.path))
+        val agentFolder = item.extra[BattleNetInstall.AGENT_FOLDER]?.let(::File)
+            ?: (if (update) BattleNetInstall.agentFolderFor(app, uid, folder) else null)
+            ?: folder
+        val guest = AddedGames.guestPath(app, agentFolder) ?: throw IllegalStateException(app.getString(R.string.bnet_dl_failed, folder.path))
         val (country, region) = if (zone == "cn") "CHN" to "CN" else BattleNetInstall.country(Locale.getDefault())
         val locale = if (zone == "cn") "zhCN" else BattleNetInstall.localeTag(app)
-        val args = if (update) listOf("agent-update", uid)
+        val args = if (update) listOf("agent-update", uid, guest)
         else listOf("agent-install", uid, product, guest, locale, country, region)
         var done: JSONObject? = null
         var reason: String? = null
@@ -451,8 +487,16 @@ internal class BattleNetInstaller(
     override fun cancel(deleteFiles: Boolean) {
         cancelled.set(true)
         if (!deleteFiles || update) return
+        if (!active.get()) {
+            Log.i("BattleNetInstall", "cancelled install of ${item.id}: the attempt is no longer running; its registration is left for Battle.net")
+            return
+        }
         Thread({
-            if (started.get() && !ended.await(END_WAIT_S, TimeUnit.SECONDS)) Log.w("BattleNetInstall", "the cancelled install of ${item.id} is still stopping")
+            if (!ended.await(END_WAIT_S, TimeUnit.SECONDS)) Log.w("BattleNetInstall", "the cancelled install of ${item.id} is still stopping")
+            if (completed) {
+                Log.i("BattleNetInstall", "cancelled install of ${item.id}: the attempt had finished; its registration is left for Battle.net")
+                return@Thread
+            }
             val recorded = item.extra[BattleNetInstall.INSTALL_UID] ?: cleanup.effectiveUid
             val guest = AddedGames.guestPath(app, folder)
             val before = cleanup.registrationsBefore
