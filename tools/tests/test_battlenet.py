@@ -1897,9 +1897,13 @@ class AgentJobTest(Harness):
         self.assertIn("function update() {\n  verify();", script)
         self.assertIn("function uninstall() {\n  verify();", script)
 
-    def test_a_china_job_uses_the_china_repository_even_if_the_agent_reports_another_region(self):
+    def test_the_selected_account_region_drives_the_agents_zone(self):
         script = BNET["AGENT_SCRIPT"]
-        self.assertIn('if (region == "CN") zone = "cn";', script)
+        self.assertIn("zone = region.toLowerCase();", script)
+
+    def test_the_agent_folder_check_accepts_a_z_drive_alias_for_drive_c(self):
+        script = BNET["AGENT_SCRIPT"]
+        self.assertIn(r'var mark = "\\pfx\\drive_c\\";', script)
 
 
 class BattleNetFormTest(Temp):

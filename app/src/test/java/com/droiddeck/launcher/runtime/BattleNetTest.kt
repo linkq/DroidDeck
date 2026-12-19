@@ -256,7 +256,7 @@ class BattleNetTest {
         File(pfx, "system.reg").writeText(
             """
             WINE REGISTRY Version 2
-            [Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Uninstall\World of Warcraft Classic] 1760380001
+            [Software\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\World of Warcraft Classic] 1760380001
             "InstallLocation"="C:\\Games\\Wow One"
             "UninstallString"="\"C:\\ProgramData\\Battle.net\\Agent\\Blizzard Uninstaller.exe\" --lang=enUS --uid=wow_classic"
             """.trimIndent(),

@@ -69,6 +69,12 @@ class BattleNetInstallTest {
         assertEquals("USA" to "US", BattleNetInstall.country(Locale("en")))
     }
 
+    @Test fun theInstallUsesTheAccountRegionNotTheDeviceCountry() {
+        assertEquals("CHN" to "US", BattleNetInstall.installLocale("us", Locale.CHINA))
+        assertEquals("CHN" to "CN", BattleNetInstall.installLocale("cn", Locale.US))
+        assertEquals("USA" to "EU", BattleNetInstall.installLocale("eu", Locale.US))
+    }
+
     @Test fun everyStoreTitleWithAProductInstallsHeadless() {
         val products = BattleNet.TITLES.mapNotNull { it.product }
         assertTrue(products.all { Regex("[a-z0-9_]{1,32}").matches(it) })

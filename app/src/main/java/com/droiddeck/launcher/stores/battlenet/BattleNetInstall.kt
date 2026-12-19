@@ -80,6 +80,9 @@ object BattleNetInstall {
         return if (two.matches(Regex("[A-Z]{2}")) && three.matches(Regex("[A-Z]{3}"))) three to two else "USA" to "US"
     }
 
+    internal fun installLocale(zone: String, locale: Locale): Pair<String, String> =
+        if (zone == "cn") "CHN" to "CN" else country(locale).first to zone.uppercase(Locale.ROOT)
+
     internal fun binds(context: Context): List<String> {
         GameStorage.effective(context)?.let { library ->
             if (!File(library.path).isDirectory) throw IllegalStateException(context.getString(R.string.game_sync_err_game_storage))
@@ -434,7 +437,7 @@ internal class BattleNetInstaller(
             ?: (if (update) BattleNetInstall.agentFolderFor(app, uid, folder) else null)
             ?: folder
         val guest = AddedGames.guestPath(app, agentFolder) ?: throw IllegalStateException(app.getString(R.string.bnet_dl_failed, folder.path))
-        val (country, region) = if (zone == "cn") "CHN" to "CN" else BattleNetInstall.country(Locale.getDefault())
+        val (country, region) = BattleNetInstall.installLocale(zone, Locale.getDefault())
         val locale = if (zone == "cn") "zhCN" else BattleNetInstall.localeTag(app)
         val args = if (update) listOf("agent-update", uid, guest)
         else listOf("agent-install", uid, product, guest, locale, country, region)

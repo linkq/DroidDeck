@@ -41,7 +41,10 @@ object NoSteamLaunch {
     fun battleNetTitleScope(context: Context, code: String): String? =
         AddedGames.scan(context).firstOrNull { game ->
             game.source == com.droiddeck.launcher.stores.Store.BATTLENET.id &&
-                game.storeId?.let { com.droiddeck.launcher.runtime.BattleNet.launchCode(context, it, game.folder) } == code
+                game.storeId?.let { id ->
+                    com.droiddeck.launcher.runtime.BattleNet.launchCode(context, id, game.folder)
+                        ?: com.droiddeck.launcher.runtime.BattleNet.title(id)?.code
+                } == code
         }?.let { settingsId(it).toString() }
 
     fun resolution(config: GameEnvironment.Config, scope: String?, output: Pair<Int, Int>): Pair<Int, Int>? {

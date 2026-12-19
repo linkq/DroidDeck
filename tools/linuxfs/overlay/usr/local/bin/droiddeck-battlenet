@@ -202,16 +202,18 @@ function verify() {
 }
 
 function norm(p) {
-  return p.replace(/\\\\/g, "\\").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+  p = p.replace(/\\\\/g, "\\").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+  var mark = "\\pfx\\drive_c\\";
+  var at = p.indexOf(mark);
+  return at < 0 ? p : "c:\\" + p.substring(at + mark.length);
 }
 
 var zone = "us";
 try {
   var agent = call("GET", "/agent");
   token = field(agent, "authorization");
-  zone = field(agent, "region") || "us";
   if (!token) throw new Error("no authorization from the agent");
-  if (region == "CN") zone = "cn";
+  zone = region.toLowerCase();
   // The China client installs these under uids of its own. s2_cn is served from s2c; anbs_cn shares anbs.
   if (zone == "cn" && action == "install") {
     country = "CHN";
