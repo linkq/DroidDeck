@@ -184,6 +184,20 @@ class BattleNetInstallTest {
         assertEquals(BattleNetInstall.Step.APPLYING, BattleNetInstall.step(1004, 1000, 0, 0))
     }
 
+    @Test fun anUpdateFallbackWithoutARegistrationKeepsAKnownUpdate() {
+        val folder = Files.createTempDirectory("bnet").toFile()
+        val key = BattleNetInstall.updateKey("wow", folder)
+        val game = InstalledStoreGame(StoreGameSidecar(Store.BATTLENET, "wow", "World of Warcraft", "Wow.exe"), folder)
+        try {
+            BattleNetInstall.updates[key] = true
+            BattleNetInstall.updateAgent(org.robolectric.RuntimeEnvironment.getApplication(), game)
+            assertTrue(BattleNetInstall.updates[key] == true)
+        } finally {
+            BattleNetInstall.updates.remove(key)
+            folder.deleteRecursively()
+        }
+    }
+
     @Test fun aSavedUpdateComesBackAsAnUpdateOfItsOwnFolder() {
         val folder = File("/data/Games/Stores/Battle.net/World of Warcraft")
         val game = InstalledStoreGame(StoreGameSidecar(Store.BATTLENET, "wow", "World of Warcraft", "Wow.exe"), folder)

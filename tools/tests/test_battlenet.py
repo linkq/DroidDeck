@@ -1865,16 +1865,27 @@ class AgentJobTest(Harness):
 
     def test_only_valid_arguments_start_a_job(self):
         calls = []
-        with mock.patch.dict(BNET, {"agent_job": lambda *a, **k: calls.append(a[1:]) or 0}):
+        with mock.patch.dict(BNET, {"agent_job": lambda *a, **k: calls.append((a[1:], k)) or 0}):
             for argv in (["agent-install", "gryphon", "gryphon", "relative/dir", "enUS", "USA", "US"],
                          ["agent-install", "gryphon", "Gry phon", "/g", "enUS", "USA", "US"],
                          ["agent-install", "gryphon", "gryphon", "/g", "english", "USA", "US"],
-                         ["agent-update"], ["agent-uninstall", "Gryphon"]):
+                         ["agent-update"], ["agent-uninstall", "Gryphon"],
+                         ["agent-uninstall", "gryphon", "relative/dir"]):
                 with self.subTest(argv):
                     self.assertEqual(BNET["main"](argv), 2)
             self.assertEqual(BNET["main"](["agent-install", "gryphon", "gryphon", "/g/../g/Rumble", "enUS", "USA", "US"]), 0)
             self.assertEqual(BNET["main"](["agent-update", "wow_classic"]), 0)
-        self.assertEqual(calls, [("install", "gryphon", "gryphon", "/g/Rumble", "enUS", "USA", "US"), ("update", "wow_classic")])
+            self.assertEqual(BNET["main"](["agent-uninstall", "wow_classic", "/g/../g/"]), 0)
+        self.assertEqual(calls, [
+            (("install", "gryphon", "gryphon", os.path.normpath("/g/Rumble"), "enUS", "USA", "US"), {}),
+            (("update", "wow_classic"), {}),
+            (("uninstall", "wow_classic"), {"folder": os.path.normpath("/g")}),
+        ])
+
+    def test_an_uninstall_checks_the_folder_the_agent_reports(self):
+        script = BNET["AGENT_SCRIPT"]
+        self.assertIn('var actual = field(s, "install_dir");', script)
+        self.assertIn("if (norm(actual) != norm(dir))", script)
 
 
 class BattleNetFormTest(Temp):

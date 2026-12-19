@@ -170,9 +170,10 @@ object BattleNetBackend : StoreBackend {
     fun needsTicket(context: Context, game: InstalledStoreGame): Boolean {
         if (game.sidecar.extra[BattleNetDownload.PRODUCT].isNullOrEmpty()) return false
         val account = BattleNetAuth.account(context)
-        val code = ticketCode(context, game) ?: return false
+        val region = ticketRegion(context, game)
+        val code = ticketCode(context, game, region) ?: return false
         if (account == null) return true
-        return code !in account.tickets
+        return BattleNetAuth.ticket(account, region, code) == null
     }
 
     fun signInFor(context: Context, game: InstalledStoreGame) {

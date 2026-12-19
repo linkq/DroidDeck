@@ -108,7 +108,12 @@ object BattleNetAuth {
         if (json.optString("kind") != KIND) return null
         val tickets = HashMap<String, Pair<String, Long>>()
         json.optJSONObject("tickets")?.let { t ->
-            t.keys().forEach { code -> t.optJSONObject(code)?.let { o -> tickets[code] = o.optString("st") to o.optLong("at") } }
+            t.keys().asSequence().sortedBy { if (':' in it) 1 else 0 }.forEach { key ->
+                val o = t.optJSONObject(key) ?: return@forEach
+                val st = o.optString("st")
+                val slot = if (':' in key) key else ticketKey(regionOf(st), key)
+                tickets[slot] = st to o.optLong("at")
+            }
         }
         return Account(
             json.optString("region", "us"), json.optString("account"), json.optString("battle_tag"), tickets,
@@ -158,16 +163,17 @@ object BattleNetAuth {
         val account = ticket.substringAfterLast('-')
         val sameAccount = old?.optString("account") == account
         val tickets = if (sameAccount) old?.optJSONObject("tickets") ?: JSONObject() else JSONObject()
-        tickets.put(code, JSONObject().put("st", ticket).put("at", System.currentTimeMillis()))
-        val tag = battleTag ?: old?.optString("battle_tag")?.takeIf { sameAccount && it.isNotEmpty() }.orEmpty()
         val region = regionOf(ticket)
+        val slot = ticketKey(region, code)
+        tickets.put(slot, JSONObject().put("st", ticket).put("at", System.currentTimeMillis()))
+        val tag = battleTag ?: old?.optString("battle_tag")?.takeIf { sameAccount && it.isNotEmpty() }.orEmpty()
         val record = JSONObject().put("kind", KIND).put("region", region).put("account", account).put("battle_tag", tag)
             .put("display_name", tag.ifEmpty { app.getString(R.string.bnet_name) }).put("tickets", tickets)
         if (sameAccount) for (key in listOf("email", "country")) old?.optString(key)?.takeIf { it.isNotEmpty() }?.let { record.put(key, it) }
         StoreAccounts.write(app, Store.BATTLENET, record)
         setSignInRegion(app, region)
         val (back, backUnreadable) = StoreAccounts.readWithStatus(app, Store.BATTLENET)
-        val kept = back?.optJSONObject("tickets")?.optJSONObject(code)?.optString("st")
+        val kept = back?.optJSONObject("tickets")?.optJSONObject(slot)?.optString("st")
         if (kept != ticket) {
             // A read-back that failed for now may be hiding a replacement that was stored: the old account's
             // games must not outlive it. One that read the old file back found nothing replaced.
@@ -229,11 +235,16 @@ object BattleNetAuth {
     }
 
     private val CN_SIGN_IN_URLS = listOf("https://account.battlenet.com.cn/", "https://www.battlenet.com.cn/", "https://battlenet.com.cn/")
+    private val NTES_SIGN_IN_URLS = listOf("https://oauth.g.mkey.163.com/", "https://g.mkey.163.com/", "https://login.163.com/", "https://reg.163.com/")
 
     internal fun forget(done: () -> Unit) {
         runCatching {
             WebCookies.expireOnMain(SIGN_IN_URLS, ".battle.net", listOf("/")) {
-                runCatching { WebCookies.expireOnMain(CN_SIGN_IN_URLS, ".battlenet.com.cn", listOf("/")) { done() } }.onFailure { done() }
+                runCatching {
+                    WebCookies.expireOnMain(CN_SIGN_IN_URLS, ".battlenet.com.cn", listOf("/")) {
+                        runCatching { WebCookies.expireOnMain(NTES_SIGN_IN_URLS, ".163.com", listOf("/")) { done() } }.onFailure { done() }
+                    }
+                }.onFailure { done() }
             }
         }.onFailure { done() }
     }
@@ -273,10 +284,25 @@ object BattleNetAuth {
         return written
     }
 
-    /** The ticket a launch writes: the one kept for the game's code, else the newest kept. */
-    fun launchTicket(context: Context, code: String): String? = account(context)?.let { launchTicket(it, code) }
+    private fun ticketKey(region: String, code: String): String = "${region.lowercase(Locale.ROOT)}:$code"
+
+    private fun ticketCode(key: String): String = if (':' in key) key.substringAfter(':') else key
+
+    /** The ticket kept for [code] in [region], if one exists in that region. */
+    fun ticket(account: Account, region: String, code: String): Pair<String, Long>? {
+        val want = region.lowercase(Locale.ROOT)
+        return account.tickets.entries.firstOrNull { (key, value) ->
+            regionOf(value.first) == want && ticketCode(key).equals(code, ignoreCase = true)
+        }?.value
+    }
+
+    /** The ticket a launch writes: the one kept for the game's code in its region, else the newest kept in that region. */
+    fun launchTicket(context: Context, code: String): String? = account(context)?.let { launchTicket(it, code, it.region) }
 
     /** From an account already read, so a launch never mixes one account's profile with another's ticket. */
-    fun launchTicket(account: Account, code: String): String? =
-        (account.tickets[code] ?: account.tickets.values.maxByOrNull { it.second })?.first
+    fun launchTicket(account: Account, code: String, region: String = account.region): String? {
+        val want = region.lowercase(Locale.ROOT)
+        return ticket(account, want, code)?.first
+            ?: account.tickets.values.filter { regionOf(it.first) == want }.maxByOrNull { it.second }?.first
+    }
 }

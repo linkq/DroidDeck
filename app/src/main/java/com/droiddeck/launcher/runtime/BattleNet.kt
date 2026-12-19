@@ -228,11 +228,10 @@ object BattleNet {
         return same.singleOrNull()?.code ?: title(uid)?.code
     }
 
-    /**
-     * The registrations that resolve to [folder], whatever uid they were written under.
-     * [games] keeps one copy per launch code, so a second copy in another folder is looked up directly.
-     */
-    internal fun registrationsIn(context: Context, folder: File): List<Pair<String, Title>>? {
+    internal class Registration(val uid: String, val title: Title, val folder: File)
+
+    /** Every registration in the Agent and uninstall registry, without [games]' per-code deduplication. */
+    internal fun registrations(context: Context): List<Registration>? {
         val pfx = File(prefix(context), "pfx")
         val agentFile = File(pfx, "drive_c/ProgramData/Battle.net/Agent/product.db")
         val registryFile = File(pfx, "system.reg")
@@ -242,11 +241,18 @@ object BattleNet {
         else runCatching { registryFile.useLines { uninstallEntries(it).toList() } }.getOrNull() ?: return null
         val products = agent.orEmpty().filter { it.product.isNotEmpty() }.associate { it.uid.lowercase() to it.product }
         return installs(registry, agent?.map { it.uid to it.path }).mapNotNull { (uid, path) ->
-            if (hostFolder(context, path)?.absolutePath != folder.absolutePath) return@mapNotNull null
             val found = title(uid) ?: products[uid.lowercase()]?.let(::titleForProduct) ?: return@mapNotNull null
-            uid to found
-        }.distinctBy { it.first.lowercase() }
+            val folder = hostFolder(context, path) ?: return@mapNotNull null
+            Registration(uid, found, folder)
+        }.distinctBy { it.uid.lowercase() }
     }
+
+    /**
+     * The registrations that resolve to [folder], whatever uid they were written under.
+     * [games] keeps one copy per launch code, so a second copy in another folder is looked up directly.
+     */
+    internal fun registrationsIn(context: Context, folder: File): List<Pair<String, Title>>? =
+        registrations(context)?.filter { it.folder.absolutePath == folder.absolutePath }?.map { it.uid to it.title }
 
     fun games(context: Context): List<Game> {
         val pfx = File(prefix(context), "pfx")

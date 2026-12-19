@@ -79,15 +79,26 @@ object BattleNetLibrary {
       const state = await auth.json();
       out.authenticated = !!state.authenticated;
       if (out.authenticated) {
+        out.accountId = state.accountId == null ? '' : String(state.accountId);
         const headers = { 'Content-Type': 'application/json' };
         const xsrf = document.cookie.match(/XSRF-TOKEN=([^;]+)/);
         if (xsrf) headers['X-XSRF-TOKEN'] = xsrf[1];
-        const get = async (p) => { const r = await fetch(p, { credentials: 'include', headers }); return r.ok ? await r.json() : { status: r.status }; };
+        const get = async (p) => {
+          try {
+            const r = await fetch(p, { credentials: 'include', headers });
+            return r.ok ? await r.json() : { status: r.status };
+          } catch (e) { return { status: 0 }; }
+        };
         const details = await get('/api/details');
-        const user = await get('/api/user');
-        out.battleTag = details.battleTag || user.battleTag || '';
-        out.email = details.email || user.email || '';
-        out.country = (state.accountCompletion && state.accountCompletion.accountCountry) || details.country || user.country || '';
+        out.battleTag = details.battleTag || '';
+        out.email = details.email || '';
+        out.country = (state.accountCompletion && state.accountCompletion.accountCountry) || details.country || '';
+        if (!out.battleTag || !out.email || !out.country) {
+          const user = await get('/api/user');
+          out.battleTag = out.battleTag || user.battleTag || '';
+          out.email = out.email || user.email || '';
+          out.country = out.country || user.country || '';
+        }
         out.games = await get('/api/games-and-subs');
         out.classic = await get('/api/classic-games');
       }
@@ -127,12 +138,20 @@ object BattleNetLibrary {
     fun account(context: Context, force: Boolean = false): Account? {
         if (!force) current(context, FRESH_MS)?.let { return it }
         val generation = BattleNetAuth.generation
-        val region = BattleNetAuth.account(context)?.region ?: BattleNetAuth.signInRegion(context)
+        val saved = BattleNetAuth.account(context)
+        val region = saved?.region ?: BattleNetAuth.signInRegion(context)
         val body = read(context.applicationContext, region) ?: return null
         if (generation != BattleNetAuth.generation) return null
         val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
         if (!json.optBoolean("authenticated")) {
             StoresState.logLine("battlenet: the account page is signed out${json.optString("error").takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty()}")
+            return null
+        }
+        val pageId = if (json.isNull("accountId")) "" else json.opt("accountId")?.toString().orEmpty()
+        if (saved == null || !webAccountMatches(saved.accountId, pageId)) {
+            StoresState.logLine("battlenet: the account page answered for a different account; clearing its session")
+            cached = null
+            BattleNetAuth.forget {}
             return null
         }
         val games = json.optJSONObject("games")?.optJSONArray("gameAccounts")
@@ -163,6 +182,17 @@ object BattleNetLibrary {
 
     private fun names(list: JSONArray?): List<String> =
         (0 until (list?.length() ?: 0)).mapNotNull { list?.optJSONObject(it)?.optString("localizedGameName")?.takeIf { n -> n.isNotBlank() } }
+
+    /** Whether the account pages' account id is the saved sign-in's, ignoring the leading zeros a numeric id may have. */
+    internal fun webAccountMatches(saved: String?, page: String?): Boolean {
+        val left = saved?.trim().orEmpty()
+        val right = page?.trim().orEmpty()
+        if (left.isEmpty() || right.isEmpty()) return false
+        if (left.all(Char::isDigit) && right.all(Char::isDigit)) {
+            return left.trimStart('0').ifEmpty { "0" } == right.trimStart('0').ifEmpty { "0" }
+        }
+        return left == right
+    }
 
     /** Names the account pages use that differ from the title's, including China's and Taiwan's localized names. */
     private val ALIASES = mapOf(

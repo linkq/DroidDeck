@@ -54,13 +54,13 @@ object BattleNetLaunch {
         val region = branch.takeIf { it in setOf("us", "eu", "kr", "cn") }
             ?: account.region.ifEmpty { BattleNetAuth.defaultRegion() }
         val game = BattleNet.identity(title, region)
-        val ticket = BattleNetAuth.launchTicket(account, game.code) ?: return JSONObject().put("ok", false).put("reason", "no-ticket")
+        val ticket = BattleNetAuth.launchTicket(account, game.code, region) ?: return JSONObject().put("ok", false).put("reason", "no-ticket")
         val locale = request.optString("locale").takeIf { it.matches(Regex("^[a-z]{2}[A-Z]{2}$")) }
             ?: if (region == "cn") "zhCN" else BattleNetInstall.localeTag(app)
         val country = account.country.ifEmpty { if (region == "cn") "CHN" else BattleNetInstall.country(Locale.getDefault()).first }
         val values = values(ticket, account.email, country, locale, user, System.currentTimeMillis() / 1000)
         val key = launchKey(game)
-        val own = if (game.code in account.tickets) "its own ticket" else "no ticket of its own yet, the newest kept"
+        val own = if (BattleNetAuth.ticket(account, region, game.code) != null) "its own ticket" else "no ticket of its own yet, the newest kept"
         com.droiddeck.launcher.stores.StoresState.logLine("battlenet: launch options for $key ready (${values.length()} values, $own)")
         return JSONObject().put("ok", true).put("code", key).put("values", values).put("keys", appKey(values))
     }

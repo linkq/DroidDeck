@@ -149,7 +149,74 @@ class BattleNetNativeTest {
         assertTrue(BattleNetAuth.save(context, ticket, "WoW", claim = base + 2))
         val other = "US-fedcba9876543210fedcba9876543210-123456789"
         assertEquals(false, BattleNetAuth.save(context, other, "WoW", claim = base + 1))
-        assertEquals(ticket, BattleNetAuth.account(context)!!.tickets["WoW"]!!.first)
+        assertEquals(ticket, BattleNetAuth.account(context)!!.tickets["us:WoW"]!!.first)
+    }
+
+    @Test fun ticketsAreKeptPerRegionAndCode() {
+        val suffix = ticket.substringAfterLast('-')
+        val cn = "CN-fedcba9876543210fedcba9876543210-$suffix"
+        assertTrue(BattleNetAuth.save(context, ticket, "S2"))
+        assertTrue(BattleNetAuth.save(context, cn, "S2"))
+        val account = BattleNetAuth.account(context)!!
+        assertEquals(ticket, BattleNetAuth.ticket(account, "us", "S2")!!.first)
+        assertEquals(cn, BattleNetAuth.ticket(account, "cn", "S2")!!.first)
+        assertNull(BattleNetAuth.ticket(account, "eu", "S2"))
+    }
+
+    @Test fun aGameNeedsATicketFromItsOwnRegion() {
+        val suffix = ticket.substringAfterLast('-')
+        val cn = "CN-fedcba9876543210fedcba9876543210-$suffix"
+        assertTrue(BattleNetAuth.save(context, ticket, "S2"))
+        val folder = java.nio.file.Files.createTempDirectory("s2").toFile()
+        try {
+            fun game(region: String) = InstalledStoreGame(
+                StoreGameSidecar(
+                    Store.BATTLENET, "s2", "StarCraft II", "SC2.exe",
+                    extra = mapOf(BattleNetDownload.PRODUCT to "s2c", BattleNetDownload.REGION to region),
+                ),
+                folder,
+            )
+            assertTrue(BattleNetBackend.needsTicket(context, game("cn")))
+            assertFalse(BattleNetBackend.needsTicket(context, game("us")))
+            assertTrue(BattleNetAuth.save(context, cn, "S2"))
+            assertFalse(BattleNetBackend.needsTicket(context, game("cn")))
+            assertFalse(BattleNetBackend.needsTicket(context, game("us")))
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test fun launchOptionsTakeATicketFromTheRequestedRegion() {
+        val suffix = ticket.substringAfterLast('-')
+        val cn = "CN-fedcba9876543210fedcba9876543210-$suffix"
+        assertTrue(BattleNetAuth.save(context, ticket, "S2"))
+        assertTrue(BattleNetAuth.save(context, cn, "WoW"))
+        val answer = BattleNetLaunch.prepare(context, JSONObject().put("id", "s2").put("region", "cn").put("user", "steamuser"))
+        assertTrue(answer.optBoolean("ok"))
+        val values = answer.getJSONArray("values")
+        val rows = (0 until values.length()).map { values.getJSONArray(it) }
+        val token = rows.first { it.getString(0) == "WEB_TOKEN" }
+        val decoded = String(WineDpapi.unprotect(token.getString(2).chunked(2).map { it.toInt(16).toByte() }.toByteArray(), BattleNetLaunch.ENTROPY, "steamuser")!!)
+        assertEquals(cn, decoded)
+        assertEquals("CN", rows.first { it.getString(0) == "REGION" }.getString(2))
+    }
+
+    @Test fun theLaunchTicketComesFromTheRequestedRegion() {
+        val us = "US-aa-1" to 5L
+        val cn = "CN-cc-1" to 9L
+        val account = BattleNetAuth.Account("cn", "1", "A#1", mapOf("us:S2" to us, "cn:WoW" to cn))
+        assertEquals("US-aa-1", BattleNetAuth.launchTicket(account, "S2", "us"))
+        assertEquals("CN-cc-1", BattleNetAuth.launchTicket(account, "S2", "cn"))
+        assertNull(BattleNetAuth.launchTicket(account, "S2", "kr"))
+    }
+
+    @Test fun accountPageReadsAreBoundToTheSavedAccount() {
+        assertTrue(BattleNetLibrary.webAccountMatches("123456789", "123456789"))
+        assertTrue(BattleNetLibrary.webAccountMatches("00123", "123"))
+        assertFalse(BattleNetLibrary.webAccountMatches("123456789", "987654321"))
+        assertFalse(BattleNetLibrary.webAccountMatches("", "123"))
+        assertFalse(BattleNetLibrary.webAccountMatches("123", null))
+        assertFalse(BattleNetLibrary.webAccountMatches(null, "123"))
     }
 
     @Test fun aProfileReadForAnEarlierAccountIsNotKeptForTheNext() {

@@ -181,6 +181,12 @@ function update() {
 }
 
 function uninstall() {
+  if (dir && dir != "-") {
+    var s = call("GET", "/game/" + uid);
+    var actual = field(s, "install_dir");
+    if (!actual) throw new Error("the Agent did not report the folder of " + uid);
+    if (norm(actual) != norm(dir)) throw new Error("the Agent has " + uid + " in " + actual + ", not " + dir);
+  }
   save(".json", call("POST", "/uninstall", '{"uid":"' + uid + '","run_compaction":true}'));
   for (var i = 0; i < 900; i++) {
     var s = call("GET", "/game/" + uid);
@@ -188,6 +194,10 @@ function uninstall() {
     if (!/"installed"\s*:\s*true/.test(s)) break;
     WScript.Sleep(1000);
   }
+}
+
+function norm(p) {
+  return p.replace(/\\\\/g, "\\").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
 }
 
 var zone = "us";
@@ -1558,16 +1568,17 @@ def agent_job(root, action, uid, product="", folder="", locale="enUS", country="
         emit("ERROR", "client")
         return 3
     windows = ""
-    if action == "install":
+    if action == "install" or (action == "uninstall" and folder):
         if not folder.startswith("/") or any(c in folder for c in '"\\\n'):
             emit("ERROR", "folder")
             return 2
-        try:
-            os.makedirs(folder, exist_ok=True)
-        except OSError as error:
-            say("%s not made: %s" % (folder, error))
-            emit("ERROR", "folder")
-            return 2
+        if action == "install":
+            try:
+                os.makedirs(folder, exist_ok=True)
+            except OSError as error:
+                say("%s not made: %s" % (folder, error))
+                emit("ERROR", "folder")
+                return 2
     told = None
     while True:
         processes = wine_processes(pfx)
@@ -1584,7 +1595,7 @@ def agent_job(root, action, uid, product="", folder="", locale="enUS", country="
         time.sleep(POLL if poll is None else poll)
     with lock:
         stop_leftovers(pfx)
-        if action == "install":
+        if action == "install" or (action == "uninstall" and folder):
             windows = install_path(root, folder)
         emit("STATE", "starting")
         base = os.path.join(CACHE, "agent-%s" % uid)
@@ -1697,11 +1708,13 @@ def main(argv):
         return agent_job(steam_root(), "install", argv[1], argv[2], os.path.normpath(argv[3]), argv[4], argv[5], argv[6])
     if action in ("agent-update", "agent-uninstall") and len(argv) == 2 and GAME_UID.fullmatch(argv[1]):
         return agent_job(steam_root(), action[len("agent-"):], argv[1])
+    if action == "agent-uninstall" and len(argv) == 3 and GAME_UID.fullmatch(argv[1]) and argv[2].startswith("/"):
+        return agent_job(steam_root(), "uninstall", argv[1], folder=os.path.normpath(argv[2]))
     launching = action == "launch" and len(argv) == 2 and CODE.fullmatch(argv[1])
     getting = action == "install-game" and len(argv) == 2 and GAME_UID.fullmatch(argv[1])
     if not (launching or getting) and (action not in ("open", "install", "status") or len(argv) > 1):
         say("usage: droiddeck-battlenet [--library DIR] [open | install | status | launch CODE | install-game ID | "
-            "agent-install ID PRODUCT DIR LOCALE COUNTRY REGION | agent-update ID | agent-uninstall ID]")
+            "agent-install ID PRODUCT DIR LOCALE COUNTRY REGION | agent-update ID | agent-uninstall ID [DIR]]")
         return 2
     root = steam_root()
     if action == "status":
