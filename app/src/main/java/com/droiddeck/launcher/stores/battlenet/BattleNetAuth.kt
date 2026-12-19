@@ -112,7 +112,9 @@ object BattleNetAuth {
                 val o = t.optJSONObject(key) ?: return@forEach
                 val st = o.optString("st")
                 val slot = if (':' in key) key else ticketKey(regionOf(st), key)
-                tickets[slot] = st to o.optLong("at")
+                val at = o.optLong("at")
+                val known = tickets[slot]
+                if (known == null || at >= known.second) tickets[slot] = st to at
             }
         }
         return Account(
@@ -163,6 +165,12 @@ object BattleNetAuth {
         val account = ticket.substringAfterLast('-')
         val sameAccount = old?.optString("account") == account
         val tickets = if (sameAccount) old?.optJSONObject("tickets") ?: JSONObject() else JSONObject()
+        for (key in tickets.keys().asSequence().filter { ':' !in it }.toList()) {
+            val value = tickets.optJSONObject(key) ?: continue
+            val regional = ticketKey(regionOf(value.optString("st")), key)
+            val known = tickets.optJSONObject(regional)
+            if (known == null || value.optLong("at") > known.optLong("at")) tickets.put(regional, value)
+        }
         val region = regionOf(ticket)
         val slot = ticketKey(region, code)
         val entry = JSONObject().put("st", ticket).put("at", System.currentTimeMillis())

@@ -184,6 +184,29 @@ class BattleNetNativeTest {
         assertEquals(ticket, raw.getJSONObject("us:WoW").getString("st"))
     }
 
+    @Test fun theNewerPlainTicketAliasWinsOverAStaleRegionalTicket() {
+        assertTrue(BattleNetAuth.save(context, ticket, "S2"))
+        val raw = com.droiddeck.launcher.stores.StoreAccounts.read(context, Store.BATTLENET)!!
+        val tickets = raw.getJSONObject("tickets")
+        val newer = "US-fedcba9876543210fedcba9876543210-123456789"
+        tickets.put("S2", JSONObject().put("st", newer).put("at", tickets.getJSONObject("S2").getLong("at") + 1000))
+        com.droiddeck.launcher.stores.StoreAccounts.write(context, Store.BATTLENET, raw)
+        val account = BattleNetAuth.account(context)!!
+        assertEquals(newer, BattleNetAuth.ticket(account, "us", "S2")!!.first)
+    }
+
+    @Test fun savingATicketMigratesALegacyPlainTicketBeforeReplacingTheAlias() {
+        assertTrue(BattleNetAuth.save(context, ticket, "S2"))
+        val raw = com.droiddeck.launcher.stores.StoreAccounts.read(context, Store.BATTLENET)!!
+        raw.getJSONObject("tickets").remove("us:S2")
+        com.droiddeck.launcher.stores.StoreAccounts.write(context, Store.BATTLENET, raw)
+        val cn = "CN-fedcba9876543210fedcba9876543210-123456789"
+        assertTrue(BattleNetAuth.save(context, cn, "S2"))
+        val account = BattleNetAuth.account(context)!!
+        assertEquals(ticket, BattleNetAuth.ticket(account, "us", "S2")!!.first)
+        assertEquals(cn, BattleNetAuth.ticket(account, "cn", "S2")!!.first)
+    }
+
     @Test fun aGameNeedsATicketFromItsOwnRegion() {
         val suffix = ticket.substringAfterLast('-')
         val cn = "CN-fedcba9876543210fedcba9876543210-$suffix"
