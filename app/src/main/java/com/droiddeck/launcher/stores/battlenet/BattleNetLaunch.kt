@@ -34,7 +34,7 @@ object BattleNetLaunch {
         put("ACCOUNT", "hex", protect(email))
         put("ACCOUNT_STATE", "hex", protect(state))
         put("ACCOUNT_TS", "sz", now.toString())
-        put("CONNECTION_STRING", "sz", CONNECTION_STRINGS[region] ?: "")
+        put("CONNECTION_STRING", "sz", "")
         put("GAME_ACCOUNT", "sz", "")
         put("LAUNCH_64BIT", "sz", "false")
         put("LOCALE", "sz", locale)
@@ -59,10 +59,14 @@ object BattleNetLaunch {
             ?: if (region == "cn") "zhCN" else BattleNetInstall.localeTag(app)
         val country = account.country.ifEmpty { if (region == "cn") "CHN" else BattleNetInstall.country(Locale.getDefault()).first }
         val values = values(ticket, account.email, country, locale, user, System.currentTimeMillis() / 1000)
+        val key = launchKey(game)
         val own = if (game.code in account.tickets) "its own ticket" else "no ticket of its own yet, the newest kept"
-        com.droiddeck.launcher.stores.StoresState.logLine("battlenet: launch options for ${game.code} ready (${values.length()} values, $own)")
-        return JSONObject().put("ok", true).put("code", game.code).put("values", values).put("keys", appKey(values))
+        com.droiddeck.launcher.stores.StoresState.logLine("battlenet: launch options for $key ready (${values.length()} values, $own)")
+        return JSONObject().put("ok", true).put("code", key).put("values", values).put("keys", appKey(values))
     }
+
+    /** China's Diablo III signs in as D3CN, but the game reads its launch options from D3. */
+    private fun launchKey(game: BattleNet.Title): String = if (game.code == "D3CN") "D3" else game.code
 
     /** The Battle.net app's own launch options key, which also carries the region connection strings. */
     internal fun appKey(values: JSONArray): JSONArray {

@@ -91,11 +91,11 @@ class BattleNetNativeTest {
         assertEquals(123456789L, state.getLong("account_id"))
         assertEquals("USA", state.getString("account_country"))
         assertEquals("US", rows.first { it.getString(0) == "REGION" }.getString(2))
-        assertEquals("us.actual.battle.net", rows.first { it.getString(0) == "CONNECTION_STRING" }.getString(2))
+        assertEquals("", rows.first { it.getString(0) == "CONNECTION_STRING" }.getString(2))
         val cn = BattleNetLaunch.values("CN-" + ticket.drop(3), "a@b.c", "CHN", "zhCN", "steamuser", 1797000000L)
         val cnRows = (0 until cn.length()).map { cn.getJSONArray(it) }
         assertEquals("CN", cnRows.first { it.getString(0) == "REGION" }.getString(2))
-        assertEquals("cn.actual.battlenet.com.cn", cnRows.first { it.getString(0) == "CONNECTION_STRING" }.getString(2))
+        assertEquals("", cnRows.first { it.getString(0) == "CONNECTION_STRING" }.getString(2))
         val app = BattleNetLaunch.appKey(values).getJSONObject(0)
         assertEquals("BNA", app.getString("code"))
         assertEquals(
@@ -340,17 +340,21 @@ class BattleNetNativeTest {
         assertEquals(listOf("-uid", "d3cn"), d3.args)
     }
 
-    @Test fun chinaLaunchOptionsUseTheChinaCodeLocaleAndCountry() {
+    @Test fun chinaDiabloLaunchOptionsGoUnderTheKeyTheGameReads() {
         val ticket = "CN-0123456789abcdef0123456789abcdef-987654321"
         assertTrue(BattleNetAuth.save(context, ticket, "D3CN"))
         val answer = BattleNetLaunch.prepare(context, JSONObject().put("id", "diablo3").put("user", "steamuser"))
         assertTrue(answer.optBoolean("ok"))
-        assertEquals("D3CN", answer.getString("code"))
+        assertEquals("D3", answer.getString("code"))
         val values = answer.getJSONArray("values")
         val rows = (0 until values.length()).map { values.getJSONArray(it) }
         assertEquals("zhCN", rows.first { it.getString(0) == "LOCALE" }.getString(2))
         assertEquals("zhCN", rows.first { it.getString(0) == "LOCALE_AUDIO" }.getString(2))
         assertEquals("CN", rows.first { it.getString(0) == "REGION" }.getString(2))
+        assertEquals("", rows.first { it.getString(0) == "CONNECTION_STRING" }.getString(2))
+        val app = answer.getJSONArray("keys").getJSONObject(0)
+        assertEquals("BNA", app.getString("code"))
+        assertTrue(app.getJSONArray("values").toString().contains("[\"CONNECTION_STRING_CN\",\"sz\",\"cn.actual.battlenet.com.cn\"]"))
         val state = rows.first { it.getString(0) == "ACCOUNT_STATE" }
         val decoded = String(WineDpapi.unprotect(state.getString(2).chunked(2).map { it.toInt(16).toByte() }.toByteArray(), BattleNetLaunch.ENTROPY, "steamuser")!!)
         assertEquals("CHN", JSONObject(decoded).getString("account_country"))

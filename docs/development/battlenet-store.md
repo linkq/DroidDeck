@@ -10,13 +10,13 @@ the store falls back to it entirely.
 | Piece | Where | What it does |
 |---|---|---|
 | Sign-in | `BattleNetAuth.kt`, `BattleNetLogin.kt` | Two sessions in the store login WebView. First the account pages (`account.battle.net/oauth2/authorization/account-settings`), which the library reads; once they show the account (a Google sign-in lands on the bare `account.battle.net/` and moves on inside the page), the ticket login (`https://<region>.battle.net/login/en/?externalChallenge=login&app=WoW`). That ends on `http://localhost:0/?ST=<REGION>-<32 hex>-<account id>`, the ticket a Blizzard game takes from the Battle.net app. China's ticket login shares the account-page host (`https://account.battlenet.com.cn/login/zh/?...`), so it issues the ticket in one step; the library read then submits the NetEase button on the account OAuth page and, on the NetEase OAuth page, the saved account's quick sign-in button, and logs when the pages do not name the BattleTag. |
-| Tickets | `BattleNetTicketLogin.kt`, game page "Sign in to <title>" | A game accepts only a ticket issued for its own code, and Blizzard issues one only when a login for that code is submitted: with a live session the ticket page redirects to the account overview instead, so tickets cannot be fetched silently. When Blizzard answers a game's login with the account overview anyway, the game's own cookies are cleared and the login opened once more; if the overview comes back again the sign-in reports that it could not be verified. China's Diablo III logs in under the `D3` app code (it rejects `D3CN`), and the ticket is kept under the `D3CN` launch code. A native install offers its sign-in from its page even when no account is signed in. Each game is signed in once from its page; tickets are kept per code, and a game without its own starts with the newest. Some codes get the login with Google (WoW, WTCG on `identity.battle.net`), others the password-only page (S1). |
+| Tickets | `BattleNetTicketLogin.kt`, game page "Sign in to <title>" | A game accepts only a ticket issued for its own code, and Blizzard issues one only when a login for that code is submitted: with a live session the ticket page redirects to the account overview instead, so tickets cannot be fetched silently. When Blizzard answers a game's login with the account overview anyway, the game's own cookies are cleared and the login opened once more; if the overview comes back again the sign-in reports that it could not be verified. China's Diablo III logs in under the `D3` app code (it rejects `D3CN`), and the ticket is kept under the `D3CN` install code; its launch options are written under `D3`, the key the game reads. A native install offers its sign-in from its page even when no account is signed in. Each game is signed in once from its page; tickets are kept per code, and a game without its own starts with the newest. Some codes get the login with Google (WoW, WTCG on `identity.battle.net`), others the password-only page (S1). |
 | Catalog | `runtime/BattleNet.kt` `TITLES` | The installable titles: install uid, launch code, product code, flavor folder. |
 | Library | `BattleNetLibrary.kt` | The account's game list from the account pages, with the web cookies, matched to the titles by name. Installed games are always listed. |
 | Downloads | Rust `src/battlenet/` in `libdroiddeckstores.so`, `BattleNetDownload.kt` | TACT from Blizzard's CDN into the folder layout the Battle.net Agent writes (below). |
 | Updates | `BattleNetInstall.check` | Compares `.build.info`'s build key with the version service. Update reruns the install: storage files already present are skipped, loose files are compared by MD5. |
 | Launch, app | `BattleNetLaunch.kt`, `WineDpapi.kt` | Answers `battlenet-launch` with the launch options as `[name, "sz" \| "hex", value]`, the protected ones protected the way Wine's DPAPI protects them for the prefix's Windows user. |
-| Launch, guest | `droiddeck-store-launch` (`prepare_battlenet`) | Writes them under `HKCU\Software\Blizzard Entertainment\Battle.net\Launch Options\<code>` in the game's own prefix, before the game starts, after checking every name, type and value, in one replacement of `user.reg` (a failed write leaves it as it was) under a lock per prefix, so a second launch of the same prefix waits. When the app answers that there is no sign-in (`signed-out`, `no-ticket`), the launch-options keys are removed, so the last account's token does not stay in the prefix. |
+| Launch, guest | `droiddeck-store-launch` (`prepare_battlenet`) | Writes them under `HKCU\Software\Blizzard Entertainment\Battle.net\Launch Options\<code>` in the game's own prefix, before the game starts, after checking every name, type and value, in one replacement of `user.reg` (a failed write leaves it as it was) under a lock per prefix, so a second launch of the same prefix waits. China's Diablo III installs and signs in as `D3CN` but reads `D3`, so its options go under `D3`. When the app answers that there is no sign-in (`signed-out`, `no-ticket`), the launch-options keys are removed, so the last account's token does not stay in the prefix. |
 
 ## Install layout
 
@@ -88,7 +88,7 @@ one can crash it (Hearthstone's SDK takes `Registry.GetValue`'s `null` for a mis
 | `ACCOUNT` | protected | the account's email |
 | `ACCOUNT_STATE` | protected | JSON: `account_country` (ISO 3166 alpha-3), `account_id`, an empty `game_account`, `timestamp` |
 | `ACCOUNT_TS` | string | the same timestamp, Unix seconds |
-| `CONNECTION_STRING` | string | the region's gateway: `us.actual.battle.net`, `eu.actual.battle.net`, `kr.actual.battle.net`, `cn.actual.battlenet.com.cn` |
+| `CONNECTION_STRING` | string | empty for normal play; the region's gateway is in `BNA` |
 | `GAME_ACCOUNT` | string | empty |
 | `LAUNCH_64BIT` | string | `false` |
 | `LOCALE`, `LOCALE_AUDIO` | string | `enUS`, … |
@@ -96,7 +96,8 @@ one can crash it (Hearthstone's SDK takes `Registry.GetValue`'s `null` for a mis
 | `WEB_TOKEN` | protected, binary | the ticket |
 
 The Battle.net app's own key (`BNA`) gets `REGION` and the region connection strings
-(`CONNECTION_STRING_<region>`), which games read for the gateway of their region. The email and country
+(`CONNECTION_STRING_<region>`: `us.actual.battle.net`, `eu.actual.battle.net`, `kr.actual.battle.net`,
+`cn.actual.battlenet.com.cn`), which games read for the gateway of their region. The email and country
 come from the account pages.
 
 ### Wine DPAPI
