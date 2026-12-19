@@ -290,6 +290,11 @@ class DriveTest(Temp):
         self.assertEqual(BNET["install_path"](self.root, str(library) + "/"), "Z:" + str(library))
         self.assertFalse(self.devices.exists())
 
+    def test_a_folder_inside_the_prefix_gets_the_c_drive_path(self):
+        folder = Path(BNET["drive_c"](self.root)) / "Games/StarCraft"
+        folder.mkdir(parents=True)
+        self.assertEqual(BNET["install_path"](self.root, str(folder)), "C:\\Games\\StarCraft")
+
     def test_a_library_on_another_volume_gets_a_drive_at_the_volume_root(self):
         self.assertEqual(BNET["install_path"](self.root, str(self.library)), "D:\\Games\\Battle.net")
         self.assertEqual(os.readlink(self.devices / "d:"), str(self.card))

@@ -356,6 +356,10 @@ def install_path(root, library):
         volume = volume_root(path)
     except OSError:
         return "Z:" + library
+    c = os.path.realpath(drive_c(root))
+    if path == c or path.startswith(c.rstrip(os.sep) + os.sep):
+        rel = os.path.relpath(path, c)
+        return "C:\\" if rel == "." else "C:\\" + rel.replace("/", "\\")
     if volume == "/":
         return "Z:" + library
     host = rootfs()

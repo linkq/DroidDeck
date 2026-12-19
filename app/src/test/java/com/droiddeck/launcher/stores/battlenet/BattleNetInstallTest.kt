@@ -255,6 +255,25 @@ class BattleNetInstallTest {
         }
     }
 
+    @Test fun cancellationCleanupIsCollectedByStoreInstalls() {
+        val folder = Files.createTempDirectory("bnet-cancel-collect").toFile()
+        val item = CatalogItem(Store.BATTLENET, "wow_classic", "World of Warcraft Classic", null)
+        val installer = BattleNetInstaller(org.robolectric.RuntimeEnvironment.getApplication(), item, folder, false)
+        try {
+            val active = BattleNetInstaller::class.java.getDeclaredField("active").apply { isAccessible = true }.get(installer)
+                as java.util.concurrent.atomic.AtomicBoolean
+            active.set(true)
+            val threads = com.droiddeck.launcher.stores.StoreInstalls.collectingDiscards { installer.cancel(deleteFiles = true) }
+            assertEquals(1, threads.size)
+            val ended = BattleNetInstaller::class.java.getDeclaredField("ended").apply { isAccessible = true }.get(installer)
+                as java.util.concurrent.CountDownLatch
+            ended.countDown()
+            threads.forEach { it.join(5000) }
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
     @Test fun aSavedUpdateComesBackAsAnUpdateOfItsOwnFolder() {
         val folder = File("/data/Games/Stores/Battle.net/World of Warcraft")
         val game = InstalledStoreGame(StoreGameSidecar(Store.BATTLENET, "wow", "World of Warcraft", "Wow.exe"), folder)

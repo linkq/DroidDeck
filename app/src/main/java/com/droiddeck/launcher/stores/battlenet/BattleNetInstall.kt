@@ -13,6 +13,7 @@ import com.droiddeck.launcher.stores.InstalledStoreGame
 import com.droiddeck.launcher.stores.Store
 import com.droiddeck.launcher.stores.StoreGameSidecar
 import com.droiddeck.launcher.stores.StoreInstallRoot
+import com.droiddeck.launcher.stores.StoreInstalls
 import com.droiddeck.launcher.stores.StoreLanguage
 import com.droiddeck.launcher.stores.StoresState
 import com.droiddeck.launcher.stores.download.DownloadEntry
@@ -491,31 +492,32 @@ internal class BattleNetInstaller(
             Log.i("BattleNetInstall", "cancelled install of ${item.id}: the attempt is no longer running; its registration is left for Battle.net")
             return
         }
-        Thread({
+        StoreInstalls.discard(app, folder, emptyList()) {
             if (!ended.await(END_WAIT_S, TimeUnit.SECONDS)) Log.w("BattleNetInstall", "the cancelled install of ${item.id} is still stopping")
             if (completed) {
                 Log.i("BattleNetInstall", "cancelled install of ${item.id}: the attempt had finished; its registration is left for Battle.net")
-                return@Thread
-            }
-            val recorded = item.extra[BattleNetInstall.INSTALL_UID] ?: cleanup.effectiveUid
-            val guest = AddedGames.guestPath(app, folder)
-            val before = cleanup.registrationsBefore
-            val ours = recorded != null && cleanup.agentStarted && before != null &&
-                BattleNetInstall.newRegistration(app, recorded, folder, before)
-            val gone = when {
-                recorded == null -> {
-                    Log.w("BattleNetInstall", "cancelled install of ${item.id}: the driver did not report a uid; the registration is left for Battle.net")
-                    false
+            } else {
+                val recorded = item.extra[BattleNetInstall.INSTALL_UID] ?: cleanup.effectiveUid
+                val guest = AddedGames.guestPath(app, folder)
+                val before = cleanup.registrationsBefore
+                val ours = recorded != null && cleanup.agentStarted && before != null &&
+                    BattleNetInstall.newRegistration(app, recorded, folder, before)
+                val gone = when {
+                    recorded == null -> {
+                        Log.w("BattleNetInstall", "cancelled install of ${item.id}: the driver did not report a uid; the registration is left for Battle.net")
+                        false
+                    }
+                    guest == null || !ours -> {
+                        Log.w("BattleNetInstall", "cancelled install of ${item.id}: no new $recorded registration in ${folder.name}; left for Battle.net")
+                        false
+                    }
+                    else -> BattleNetInstall.agentUninstall(app, recorded, guest)
                 }
-                guest == null || !ours -> {
-                    Log.w("BattleNetInstall", "cancelled install of ${item.id}: no new $recorded registration in ${folder.name}; left for Battle.net")
-                    false
-                }
-                else -> BattleNetInstall.agentUninstall(app, recorded, guest)
+                if (folder.isDirectory && (gone || folder.list().isNullOrEmpty())) com.droiddeck.launcher.core.FileUtils.delete(folder)
+                Log.i("BattleNetInstall", "cancelled install of ${item.id}: ${if (gone) "removed" else "left for Battle.net to remove"}")
             }
-            if (folder.isDirectory && (gone || folder.list().isNullOrEmpty())) com.droiddeck.launcher.core.FileUtils.delete(folder)
-            Log.i("BattleNetInstall", "cancelled install of ${item.id}: ${if (gone) "removed" else "left for Battle.net to remove"}")
-        }, "battlenet-cancel").start()
+            false
+        }
     }
 }
 

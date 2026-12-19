@@ -288,7 +288,8 @@ object BattleNetBackend : StoreBackend {
             StoreGameSidecar.read(folder)?.takeIf {
                 it.store == store && (it.isInstalled || it.state == StoreGameSidecar.STATE_UPDATING) &&
                     (BattleNet.sameTitle(it.id, game.uid) ||
-                        BattleNet.registrationsIn(context, folder).orEmpty().any { (_, title) -> BattleNet.sameTitle(it.id, title.uid) })
+                        BattleNet.registrationsIn(context, folder).orEmpty()
+                            .any { (_, title) -> title.code == game.code && BattleNet.sameTitle(it.id, title.uid) })
             }?.let { it to folder }
         }
 

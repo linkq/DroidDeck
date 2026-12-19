@@ -285,6 +285,24 @@ class BattleNetTest {
         assertEquals(root, backend.adoptedFolder(context, game))
     }
 
+    @Test fun aRetailAdoptionDoesNotHideAClassicInstallInTheSameRoot() {
+        val pfx = File(BattleNet.prefix(context), "pfx").apply { mkdirs() }
+        val root = File(pfx, "drive_c/Games/World of Warcraft").apply { mkdirs() }
+        File(pfx, "drive_c/ProgramData/Battle.net/Agent").mkdirs()
+        File(pfx, "drive_c/ProgramData/Battle.net/Agent/product.db").writeBytes(message(
+            field(1, message(field(1, "wow"), field(2, "wow"), field(3, message(field(1, "C:/Games/World of Warcraft"))))),
+            field(1, message(field(1, "wow_classic"), field(2, "wow_classic"), field(3, message(field(1, "C:/Games/World of Warcraft"))))),
+        ))
+        com.droiddeck.launcher.stores.StoreGameSidecar(
+            com.droiddeck.launcher.stores.Store.BATTLENET, "wow", "World of Warcraft", "Wow.exe",
+        ).write(root)
+        val games = BattleNet.games(context)
+        assertEquals(setOf("wow", "wow_classic"), games.map { it.uid }.toSet())
+        val backend = com.droiddeck.launcher.stores.battlenet.BattleNetBackend
+        assertTrue(backend.adopted(context, games.first { it.uid == "wow" }))
+        assertFalse(backend.adopted(context, games.first { it.uid == "wow_classic" }))
+    }
+
     @Test fun onlyANewRegistrationInTheFolderCanBeUninstalled() {
         val pfx = File(BattleNet.prefix(context), "pfx").apply { mkdirs() }
         val folder = File(pfx, "drive_c/Games/World of Warcraft").apply { mkdirs() }
