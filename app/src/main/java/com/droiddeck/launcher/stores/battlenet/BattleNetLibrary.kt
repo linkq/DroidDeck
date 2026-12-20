@@ -281,6 +281,7 @@ object BattleNetLibrary {
                             loginTried = true
                             StoresState.logLine("battlenet: the account pages ask for the NetEase sign-in; trying the saved session")
                             v.evaluateJavascript(NTES_LOGIN) {}
+                            main.postDelayed({ if (!cancelled.get() && !started && v.url == url) { result.set("{\"authenticated\":false}"); done.countDown() } }, 3000)
                             return
                         }
                         if (region == "cn" && uri.host?.endsWith(".163.com") == true) {
