@@ -65,6 +65,7 @@ internal class BattleNetDownload(
             throw IllegalStateException(app.getString(R.string.bnet_dl_failed, "the installed branch is unknown"))
         }
         val region = installed ?: BattleNetAuth.account(app)?.region ?: BattleNetAuth.signInRegion(app)
+        pinInstallingRegion(folder, title, region)
         val identity = BattleNet.identity(title, region)
         val product = identity.product ?: throw IllegalStateException(app.getString(R.string.bnet_dl_failed, item.id))
         // An update keeps the language the game is installed in; only a new install takes the device's, or China's.
@@ -199,6 +200,14 @@ internal class BattleNetDownload(
         /** An update, whether named by the request, recorded as installed or shown by a `.build.info`, never falls back to the account's region. */
         internal fun needsInstalledBranch(item: CatalogItem, folder: File, recordedInstalled: Boolean): Boolean =
             recordedInstalled || BattleNetInstall.updateFolder(item) != null || File(folder, BattleNetInstall.BUILD_INFO).isFile
+
+        /** Keeps an installing record's first chosen region so an interrupted retry cannot switch its product or UID. */
+        internal fun pinInstallingRegion(folder: File, title: BattleNet.Title, region: String) {
+            val record = StoreGameSidecar.read(folder) ?: return
+            if (record.store != Store.BATTLENET || record.state != StoreGameSidecar.STATE_INSTALLING ||
+                !BattleNet.sameTitle(record.id, title.uid) || !record.extra[REGION].isNullOrEmpty()) return
+            record.copy(extra = record.extra + (REGION to region)).write(folder)
+        }
 
         /** The uid Battle.net passes as `-uid`: the install uid, which for WoW Forever is its product code. */
         fun launchUid(title: BattleNet.Title, region: String = ""): String {

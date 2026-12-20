@@ -164,6 +164,16 @@ class BattleNetNativeTest {
         assertTrue(BattleNetLaunch.prepare(context, request).optBoolean("ok"))
     }
 
+    @Test fun anUpdatingInstallationStillGetsItsLaunchOptions() {
+        assertTrue(BattleNetAuth.save(context, ticket, "S2"))
+        val request = launchRequest("s2", "us")
+        val folder = java.io.File(com.droiddeck.launcher.runtime.LinuxRuntime.rootDir(context), "root/Games/Battle.net/s2")
+        StoreGameSidecar.read(folder)!!.copy(state = StoreGameSidecar.STATE_UPDATING).write(folder)
+        assertTrue(BattleNetLaunch.prepare(context, request).optBoolean("ok"))
+        StoreGameSidecar.read(folder)!!.copy(state = StoreGameSidecar.STATE_INSTALLING).write(folder)
+        assertEquals("no-installation", BattleNetLaunch.prepare(context, request).getString("reason"))
+    }
+
     @Test fun aSignInOlderThanOneAlreadyKeptIsRefused() {
         val base = System.nanoTime()
         assertTrue(BattleNetAuth.save(context, ticket, "WoW", claim = base + 2))

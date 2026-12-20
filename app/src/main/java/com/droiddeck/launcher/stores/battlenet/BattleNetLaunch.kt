@@ -63,7 +63,8 @@ object BattleNetLaunch {
             prefix != com.droiddeck.launcher.session.SessionPrefs.storedAddedGameAppId(app, folder.absolutePath)?.toString())
             return JSONObject().put("ok", false).put("reason", "no-installation")
         val sidecar = StoreGameSidecar.read(folder)?.takeIf {
-            it.store == Store.BATTLENET && BattleNet.sameTitle(it.id, title.uid) && it.isInstalled
+            it.store == Store.BATTLENET && BattleNet.sameTitle(it.id, title.uid) &&
+                (it.isInstalled || it.state == StoreGameSidecar.STATE_UPDATING)
         } ?: return JSONObject().put("ok", false).put("reason", "no-installation")
         val recorded = sidecar.extra[BattleNetDownload.REGION]?.lowercase(Locale.ROOT)?.takeIf { it in REGIONS }
             ?: return JSONObject().put("ok", false).put("reason", "no-region")

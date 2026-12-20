@@ -224,7 +224,8 @@ object BattleNet {
         runCatching { games(context) }.getOrNull()?.let { launchCode(it, uid, folder) }?.let { return it }
         val game = title(uid) ?: return null
         val recorded = StoreGameSidecar.read(folder) ?: return null
-        if (recorded.store != Store.BATTLENET || !recorded.isInstalled || !sameTitle(recorded.id, game.uid)) return null
+        if (recorded.store != Store.BATTLENET || !(recorded.isInstalled || recorded.state == StoreGameSidecar.STATE_UPDATING) ||
+            !sameTitle(recorded.id, game.uid)) return null
         val region = recorded.extra[BattleNetDownload.REGION]?.lowercase(java.util.Locale.ROOT) ?: return null
         if (region != "us" && region != "eu" && region != "kr" && region != "cn") return null
         return identity(game, region).code

@@ -119,7 +119,7 @@ ships. The user is the prefix's (`steamuser` under Proton), which the guest repo
   written. Archives with no index and no journal are never removed.
 - Publishing a build (indexes, `.build.info`) first checks for a cancel and marks an update as one.
 - A launch whose old launch-options cannot be replaced or cleared does not start. Launch options are answered
-  only for an installed record in the Battle.net prefix, with the region from that record; another prefix or a
+  only for an installed or updating record in the Battle.net prefix, with the region from that record; another prefix or a
   different requested region is refused.
 - The engine owns a folder only through a finished or updating record; an unfinished one it began is
   cleaned up on cancel, a build with no record of the engine's is the Agent's.
