@@ -207,6 +207,29 @@ class BattleNetTest {
         assertEquals(listOf("diablo3"), BattleNet.registrationsIn(context, folder)?.map { it.first })
     }
 
+    @Test fun anInstalledSidecarSuppliesTheChinaLaunchCodeWithoutAnAgentRegistration() {
+        val pfx = File(BattleNet.prefix(context), "pfx").apply { mkdirs() }
+        val folder = File(pfx, "drive_c/Games/Diablo III").apply { mkdirs() }
+        com.droiddeck.launcher.stores.StoreGameSidecar(
+            com.droiddeck.launcher.stores.Store.BATTLENET, "diablo3", "Diablo III", "Diablo III.exe",
+            extra = mapOf(com.droiddeck.launcher.stores.battlenet.BattleNetDownload.REGION to "cn"),
+        ).write(folder)
+        assertEquals("D3CN", BattleNet.launchCode(context, "diablo3", folder))
+
+        com.droiddeck.launcher.stores.StoreGameSidecar(
+            com.droiddeck.launcher.stores.Store.BATTLENET, "diablo3", "Diablo III", "Diablo III.exe",
+            extra = mapOf(com.droiddeck.launcher.stores.battlenet.BattleNetDownload.REGION to "us"),
+        ).write(folder)
+        assertEquals("D3", BattleNet.launchCode(context, "diablo3", folder))
+
+        com.droiddeck.launcher.stores.StoreGameSidecar(
+            com.droiddeck.launcher.stores.Store.BATTLENET, "diablo3", "Diablo III", "Diablo III.exe",
+            extra = mapOf(com.droiddeck.launcher.stores.battlenet.BattleNetDownload.REGION to "cn"),
+            state = com.droiddeck.launcher.stores.StoreGameSidecar.STATE_UPDATING,
+        ).write(folder)
+        assertNull(BattleNet.launchCode(context, "diablo3", folder))
+    }
+
     @Test fun anAdoptedRootIsFoundWhenWowsSavedFolderIsAFlavorChild() {
         launcher().apply { parentFile!!.mkdirs(); writeText("MZ") }
         val pfx = File(BattleNet.prefix(context), "pfx")

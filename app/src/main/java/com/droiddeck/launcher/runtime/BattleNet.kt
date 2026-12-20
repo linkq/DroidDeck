@@ -5,6 +5,9 @@ import android.content.Context
 import android.util.Log
 import com.droiddeck.launcher.session.ComponentsManager
 import com.droiddeck.launcher.session.GameEnvironmentStore
+import com.droiddeck.launcher.stores.Store
+import com.droiddeck.launcher.stores.StoreGameSidecar
+import com.droiddeck.launcher.stores.battlenet.BattleNetDownload
 import java.io.File
 
 object BattleNet {
@@ -218,7 +221,13 @@ object BattleNet {
         if (folder == null) return runCatching { games(context) }.getOrNull()?.let { launchCode(it, uid, null) }
         val at = runCatching { registrationsIn(context, folder) }.getOrNull()
         at?.firstOrNull { (registered, _) -> sameTitle(registered, uid) }?.let { return it.second.code }
-        return runCatching { games(context) }.getOrNull()?.let { launchCode(it, uid, folder) }
+        runCatching { games(context) }.getOrNull()?.let { launchCode(it, uid, folder) }?.let { return it }
+        val game = title(uid) ?: return null
+        val recorded = StoreGameSidecar.read(folder) ?: return null
+        if (recorded.store != Store.BATTLENET || !recorded.isInstalled || !sameTitle(recorded.id, game.uid)) return null
+        val region = recorded.extra[BattleNetDownload.REGION]?.lowercase(java.util.Locale.ROOT) ?: return null
+        if (region != "us" && region != "eu" && region != "kr" && region != "cn") return null
+        return identity(game, region).code
     }
 
     internal fun launchCode(games: List<Game>, uid: String, folder: File?): String? {
