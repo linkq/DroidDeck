@@ -316,7 +316,8 @@ object BattleNet {
     internal fun installs(registry: List<Pair<String, String>>, agent: List<Pair<String, String>>?): List<Pair<String, String>> {
         if (agent == null) return registry
         val tracked = agent.map { it.first.lowercase() }.toSet()
-        return registry.filter { it.first.lowercase() in tracked } + agent
+        // The Agent database is the live list; a stale uninstall entry for a tracked uid is only a fallback.
+        return agent + registry.filter { it.first.lowercase() in tracked }
     }
 
     internal fun hostFolder(context: Context, path: String): File? {

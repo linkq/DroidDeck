@@ -207,6 +207,35 @@ class BattleNetTest {
         assertEquals(listOf("diablo3"), BattleNet.registrationsIn(context, folder)?.map { it.first })
     }
 
+    @Test fun aTrackedStaleRegistryEntryDoesNotShadowTheAgentsChinaInstall() {
+        val pfx = File(BattleNet.prefix(context), "pfx").apply { mkdirs() }
+        val folder = File(pfx, "drive_c/Games/Diablo III").apply { mkdirs() }
+        File(pfx, "drive_c/Games/Diablo III International").mkdirs()
+        File(pfx, "system.reg").writeText(
+            """
+            WINE REGISTRY Version 2
+            [Software\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Diablo III] 1760380001
+            "InstallLocation"="C:\\Games\\Diablo III"
+            "UninstallString"="\"C:\\ProgramData\\Battle.net\\Agent\\Blizzard Uninstaller.exe\" --lang=enUS --uid=diablo3"
+            """.trimIndent(),
+        )
+        File(pfx, "drive_c/ProgramData/Battle.net/Agent").mkdirs()
+        val db = File(pfx, "drive_c/ProgramData/Battle.net/Agent/product.db")
+        db.writeBytes(message(
+            field(1, message(field(1, "d3cn"), field(2, "d3cn"), field(3, message(field(1, "C:/Games/Diablo III"))))),
+            field(1, message(field(1, "diablo3"), field(2, "diablo3"), field(3, message(field(1, "C:/Games/Diablo III International"))))),
+        ))
+        assertEquals(listOf("d3cn", "diablo3"), BattleNet.registrationsIn(context, folder)?.map { it.first })
+        assertEquals("D3CN", BattleNet.launchCode(context, "diablo3", folder))
+        val sidecar = com.droiddeck.launcher.stores.StoreGameSidecar(
+            com.droiddeck.launcher.stores.Store.BATTLENET, "diablo3", "Diablo III", "Diablo III.exe",
+            extra = mapOf(com.droiddeck.launcher.stores.battlenet.BattleNetDownload.REGION to "cn"),
+        )
+        sidecar.write(folder)
+        val game = com.droiddeck.launcher.stores.InstalledStoreGame(sidecar, folder)
+        assertEquals("d3cn", com.droiddeck.launcher.stores.battlenet.BattleNetInstall.installUid(context, game))
+    }
+
     @Test fun anInstalledSidecarSuppliesTheChinaLaunchCodeWithoutAnAgentRegistration() {
         val pfx = File(BattleNet.prefix(context), "pfx").apply { mkdirs() }
         val folder = File(pfx, "drive_c/Games/Diablo III").apply { mkdirs() }
@@ -368,7 +397,7 @@ class BattleNetTest {
 
     @Test fun aGameTheAgentNoLongerTracksIsNotInstalled() {
         val registry = listOf("wow" to "Z:\\mnt\\droiddeck-sd\\Games\\Battle.net\\World of Warcraft", "hs_beta" to "C:\\Hearthstone")
-        assertEquals(listOf("hs_beta" to "C:\\Hearthstone", "HS_BETA" to "C:/Hearthstone"), BattleNet.installs(registry, listOf("HS_BETA" to "C:/Hearthstone")))
+        assertEquals(listOf("HS_BETA" to "C:/Hearthstone", "hs_beta" to "C:\\Hearthstone"), BattleNet.installs(registry, listOf("HS_BETA" to "C:/Hearthstone")))
         assertEquals(registry, BattleNet.installs(registry, null))
         assertEquals(emptyList<Pair<String, String>>(), BattleNet.installs(registry, emptyList()))
     }
@@ -386,9 +415,9 @@ class BattleNetTest {
             File(pfx, "drive_c/$folder").mkdirs()
         }
         val games = BattleNet.games(context)
-        assertEquals(listOf("Fen", "WTCG", "WoWC"), games.map { it.code })
-        assertEquals(listOf("Diablo IV", "Hearthstone", "World of Warcraft Classic"), games.map { it.name })
-        assertEquals(File(pfx, "drive_c/Program Files (x86)/Hearthstone"), games[1].folder)
+        assertEquals(listOf("WTCG", "Fen", "WoWC"), games.map { it.code })
+        assertEquals(listOf("Hearthstone", "Diablo IV", "World of Warcraft Classic"), games.map { it.name })
+        assertEquals(File(pfx, "drive_c/Program Files (x86)/Hearthstone"), games[0].folder)
         File(pfx, "drive_c/ProgramData/Battle.net/Agent/product.db").delete()
         assertEquals(listOf("Fen", "OSI"), BattleNet.games(context).map { it.code })
         assertNull(BattleNet.hostFolder(context, "D:\\Games\\X"))

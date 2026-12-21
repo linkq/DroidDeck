@@ -116,6 +116,7 @@ object BattleNetInstall {
         @Volatile var effectiveUid: String? = null
         @Volatile var registrationsBefore: Set<String>? = null
         @Volatile var agentStarted = false
+        @Volatile var createdInstallingSidecar = false
     }
 
     /** The folder holding `.build.info`: an Agent install lists a WoW flavor's own folder, one level down. */
@@ -422,6 +423,7 @@ internal class BattleNetInstaller(
         cleanup.effectiveUid = null
         cleanup.registrationsBefore = null
         cleanup.agentStarted = false
+        cleanup.createdInstallingSidecar = false
         try {
             val result = if (cancelled.get()) null else work(handle)
             completed = result != null
@@ -443,19 +445,27 @@ internal class BattleNetInstaller(
         val product = BattleNet.identity(title, zone).product ?: throw IllegalStateException(app.getString(R.string.bnet_dl_failed, item.id))
         val uid = item.extra[BattleNetInstall.INSTALL_UID] ?: BattleNet.installUid(title, zone)
         if (!update) folder.mkdirs()
-        if (!update) {
-            val ours = existing != null && BattleNetInstall.ownsInstallingSidecar(existing, title)
-            if (existing == null) StoreInstalls.begin(folder, Store.BATTLENET, title.uid, item.title, item.tallImageUrl ?: item.imageUrl, item.imageUrl)
-            if (existing == null || ours) BattleNetDownload.pinInstallingRegion(folder, title, zone)
-        }
         val agentFolder = item.extra[BattleNetInstall.AGENT_FOLDER]?.let(::File)
             ?: (if (update) BattleNetInstall.agentFolderFor(app, uid, folder) else null)
             ?: folder
         val guest = AddedGames.guestPath(app, agentFolder) ?: throw IllegalStateException(app.getString(R.string.bnet_dl_failed, folder.path))
+        if (!update) {
+            // The Agent repairs this folder after it takes its lock, which is too late for a record written here.
+            val prepared = BattleNetInstall.run(app, listOf("agent-prepare", guest), cancelled) {}
+            if (cancelled.get()) return null
+            if (prepared != 0) throw IllegalStateException(app.getString(R.string.bnet_dl_failed, "agent prepare $prepared"))
+            val ours = existing != null && BattleNetInstall.ownsInstallingSidecar(existing, title)
+            if (existing == null) {
+                StoreInstalls.begin(folder, Store.BATTLENET, title.uid, item.title, item.tallImageUrl ?: item.imageUrl, item.imageUrl)
+                cleanup.createdInstallingSidecar = true
+            }
+            if (existing == null || ours) BattleNetDownload.pinInstallingRegion(folder, title, zone)
+        }
         val (country, region) = BattleNetInstall.installLocale(zone, Locale.getDefault())
         val locale = if (zone == "cn") "zhCN" else BattleNetInstall.localeTag(app)
         val args = if (update) listOf("agent-update", uid, guest)
         else listOf("agent-install", uid, product, guest, locale, country, region)
+        if (!update) cleanup.registrationsBefore = BattleNetInstall.registrationKeys(app, folder)
         var done: JSONObject? = null
         var reason: String? = null
         val code = BattleNetInstall.run(app, args, cancelled) { line ->
@@ -465,10 +475,7 @@ internal class BattleNetInstaller(
                 line == BattleNetInstall.STATE + "waiting" -> handle.stage(DownloadStage.MANIFEST, app.getString(R.string.bnet_dl_waiting))
                 line == BattleNetInstall.STATE + "queued" -> handle.stage(DownloadStage.MANIFEST, app.getString(R.string.bnet_dl_queued))
                 line == BattleNetInstall.STATE + "starting" -> {
-                    if (!cleanup.agentStarted) {
-                        cleanup.agentStarted = true
-                        cleanup.registrationsBefore = BattleNetInstall.registrationKeys(app, folder)
-                    }
+                    cleanup.agentStarted = true
                     handle.stage(DownloadStage.MANIFEST, app.getString(R.string.bnet_dl_starting))
                 }
                 line.startsWith(BattleNetInstall.UID) -> cleanup.effectiveUid = line.removePrefix(BattleNetInstall.UID).trim().takeIf { it.isNotEmpty() }
@@ -514,10 +521,21 @@ internal class BattleNetInstaller(
             return
         }
         StoreInstalls.discard(app, folder, emptyList()) {
-            if (!ended.await(END_WAIT_S, TimeUnit.SECONDS)) Log.w("BattleNetInstall", "the cancelled install of ${item.id} is still stopping")
+            val stopped = ended.await(END_WAIT_S, TimeUnit.SECONDS)
+            if (!stopped) Log.w("BattleNetInstall", "the cancelled install of ${item.id} is still stopping")
             if (completed) {
                 Log.i("BattleNetInstall", "cancelled install of ${item.id}: the attempt had finished; its registration is left for Battle.net")
+            } else if (!stopped) {
+                Log.i("BattleNetInstall", "cancelled install of ${item.id}: the attempt is still stopping; its record is left for Battle.net")
             } else {
+                if (cleanup.createdInstallingSidecar && !cleanup.agentStarted) {
+                    val title = BattleNet.title(item.id)
+                    val record = StoreGameSidecar.read(folder)
+                    if (title != null && record != null && BattleNetInstall.ownsInstallingSidecar(record, title)) {
+                        StoreGameSidecar.file(folder).delete()
+                        Log.i("BattleNetInstall", "cancelled install of ${item.id}: removed the attempt's installing record")
+                    }
+                }
                 val recorded = item.extra[BattleNetInstall.INSTALL_UID] ?: cleanup.effectiveUid
                 val guest = AddedGames.guestPath(app, folder)
                 val before = cleanup.registrationsBefore
@@ -535,7 +553,12 @@ internal class BattleNetInstaller(
                     else -> BattleNetInstall.agentUninstall(app, recorded, guest)
                 }
                 if (folder.isDirectory && (gone || folder.list().isNullOrEmpty())) com.droiddeck.launcher.core.FileUtils.delete(folder)
-                Log.i("BattleNetInstall", "cancelled install of ${item.id}: ${if (gone) "removed" else "left for Battle.net to remove"}")
+                val outcome = when {
+                    gone -> "removed"
+                    cleanup.createdInstallingSidecar && !cleanup.agentStarted -> "removed its installing record"
+                    else -> "left for Battle.net to remove"
+                }
+                Log.i("BattleNetInstall", "cancelled install of ${item.id}: $outcome")
             }
             false
         }

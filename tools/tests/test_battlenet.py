@@ -1681,6 +1681,33 @@ class InstallFolderHealTest(Temp):
         self.assertEqual(stat.S_IMODE(payload.stat().st_mode), 0o400)
 
 
+class AgentPrepareTest(Temp):
+    root = "/steam"
+
+    def test_prepare_creates_checks_and_heals_the_folder(self):
+        folder = "/Games/Battle.net/Diablo III"
+        calls = []
+        with mock.patch.dict(BNET, {
+            "install_path": lambda root, path: calls.append(("path", root, path)) or "Z:" + path,
+            "heal_install_folder": lambda path: calls.append(("heal", path)),
+        }), mock.patch.object(BNET["os"], "makedirs") as makedirs:
+            self.assertEqual(0, BNET["agent_prepare"](self.root, folder))
+        makedirs.assert_called_once_with(folder, exist_ok=True)
+        self.assertEqual([("path", self.root, folder), ("heal", folder)], calls)
+
+    def test_prepare_rejects_an_invalid_folder(self):
+        for folder in ("relative/dir", '/g/"x"', "/g/\\x"):
+            self.assertEqual(2, BNET["agent_prepare"](self.root, folder))
+
+    def test_main_dispatches_agent_prepare(self):
+        calls = []
+        with mock.patch.dict(BNET, {"agent_prepare": lambda root, folder: calls.append((root, folder)) or 0,
+                                    "steam_root": lambda: self.root}):
+            self.assertEqual(0, BNET["main"](["agent-prepare", "/g/../g/Rumble"]))
+        self.assertEqual([(self.root, os.path.normpath("/g/Rumble"))], calls)
+        self.assertEqual(2, BNET["main"](["agent-prepare", "relative/dir"]))
+
+
 class AgentJobTest(Harness):
     def setUp(self):
         super().setUp()

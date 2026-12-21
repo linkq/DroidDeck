@@ -1634,6 +1634,20 @@ def summary(status):
     return out
 
 
+def agent_prepare(root, folder):
+    """Checks and repairs an install folder before the store writes its installing record."""
+    if not folder.startswith("/") or any(c in folder for c in '"\\\n'):
+        return 2
+    try:
+        os.makedirs(folder, exist_ok=True)
+    except OSError as error:
+        say("%s not made: %s" % (folder, error))
+        return 2
+    install_path(root, folder)
+    heal_install_folder(folder)
+    return 0
+
+
 def agent_job(root, action, uid, product="", folder="", locale="enUS", country="USA", region="US", poll=None, wait=None, stall=None):
     pfx = os.path.join(prefix(root), "pfx")
     if not installed(root) or agent_exe(root) is None:
@@ -1778,6 +1792,8 @@ def main(argv):
     action = argv[0] if argv else "open"
     if action == "agent-serve" and len(argv) == 10:
         return agent_serve(steam_root(), argv[1:])
+    if action == "agent-prepare" and len(argv) == 2 and argv[1].startswith("/") and not any(c in argv[1] for c in '"\\\n'):
+        return agent_prepare(steam_root(), os.path.normpath(argv[1]))
     if action == "agent-install" and len(argv) == 7 and GAME_UID.fullmatch(argv[1]) and PRODUCT.fullmatch(argv[2]) and argv[3].startswith("/") \
             and LOCALE.fullmatch(argv[4]) and COUNTRY.fullmatch(argv[5]) and REGION.fullmatch(argv[6]):
         return agent_job(steam_root(), "install", argv[1], argv[2], os.path.normpath(argv[3]), argv[4], argv[5], argv[6])
@@ -1789,7 +1805,7 @@ def main(argv):
     getting = action == "install-game" and len(argv) == 2 and GAME_UID.fullmatch(argv[1])
     if not (launching or getting) and (action not in ("open", "install", "status") or len(argv) > 1):
         say("usage: droiddeck-battlenet [--library DIR] [open | install | status | launch CODE | install-game ID | "
-            "agent-install ID PRODUCT DIR LOCALE COUNTRY REGION | agent-update ID [DIR] | agent-uninstall ID [DIR]]")
+            "agent-install ID PRODUCT DIR LOCALE COUNTRY REGION | agent-update ID [DIR] | agent-uninstall ID [DIR] | agent-prepare DIR]")
         return 2
     root = steam_root()
     if action == "status":
