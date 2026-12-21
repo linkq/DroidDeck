@@ -62,6 +62,13 @@ object BattleNetInstall {
     internal fun product(id: String, region: String): String? =
         BattleNet.title(id)?.let { BattleNet.identity(it, region).product }
 
+    internal fun ownsInstallingSidecar(record: StoreGameSidecar, title: BattleNet.Title): Boolean =
+        record.store == Store.BATTLENET && record.state == StoreGameSidecar.STATE_INSTALLING && BattleNet.sameTitle(record.id, title.uid)
+
+    internal fun installingRegion(folder: File, title: BattleNet.Title): String? =
+        StoreGameSidecar.read(folder)?.takeIf { ownsInstallingSidecar(it, title) }
+            ?.extra?.get(BattleNetDownload.REGION)?.lowercase(Locale.ROOT)?.takeIf { it in setOf("us", "eu", "kr", "cn") }
+
     fun headless(item: CatalogItem): Boolean = item.store == Store.BATTLENET && product(item.id) != null
 
     internal fun locale(locale: Locale): String {
@@ -430,10 +437,17 @@ internal class BattleNetInstaller(
         handle.stage(DownloadStage.MANIFEST, app.getString(R.string.bnet_dl_starting))
         if (!BattleNet.installed(app)) throw IllegalStateException(app.getString(R.string.bnet_dl_client_first))
         val title = BattleNet.title(item.id) ?: throw IllegalStateException(app.getString(R.string.bnet_dl_failed, item.id))
-        val zone = BattleNetAuth.account(app)?.region ?: BattleNetAuth.signInRegion(app)
+        val existing = if (update) null else StoreGameSidecar.read(folder)
+        val pinned = BattleNetInstall.installingRegion(folder, title)
+        val zone = pinned ?: BattleNetAuth.account(app)?.region ?: BattleNetAuth.signInRegion(app)
         val product = BattleNet.identity(title, zone).product ?: throw IllegalStateException(app.getString(R.string.bnet_dl_failed, item.id))
         val uid = item.extra[BattleNetInstall.INSTALL_UID] ?: BattleNet.installUid(title, zone)
         if (!update) folder.mkdirs()
+        if (!update) {
+            val ours = existing != null && BattleNetInstall.ownsInstallingSidecar(existing, title)
+            if (existing == null) StoreInstalls.begin(folder, Store.BATTLENET, title.uid, item.title, item.tallImageUrl ?: item.imageUrl, item.imageUrl)
+            if (existing == null || ours) BattleNetDownload.pinInstallingRegion(folder, title, zone)
+        }
         val agentFolder = item.extra[BattleNetInstall.AGENT_FOLDER]?.let(::File)
             ?: (if (update) BattleNetInstall.agentFolderFor(app, uid, folder) else null)
             ?: folder
@@ -467,6 +481,9 @@ internal class BattleNetInstaller(
         }
         if (cancelled.get()) return null
         if (done == null) throw IllegalStateException(BattleNetInstall.failure(app, reason, code))
+        if (!update) StoreGameSidecar.read(folder)?.takeIf {
+            BattleNetInstall.ownsInstallingSidecar(it, title)
+        }?.let { StoreGameSidecar.file(folder).delete() }
         handle.log("Battle.net: ${item.title} ${if (update) "updated" else "installed"} ${done?.optString("version").orEmpty()}".trimEnd())
         StoresState.post {
             BattleNetInstall.updates.remove(BattleNetInstall.updateKey(item.id, folder))

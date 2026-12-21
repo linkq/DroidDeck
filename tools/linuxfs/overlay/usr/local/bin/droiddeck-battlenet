@@ -94,7 +94,7 @@ DONE_STATE = 1004
 REPORTED = ("progress", "playable_progress", "download_rate", "download_remaining", "estimated_time_in_sec", "state",
             "playable", "paused", "download_complete", "installed", "error")
 AGENT_SCRIPT = r"""var a = WScript.Arguments, port = a(0), action = a(1), uid = a(2), product = a(3), dir = a(4);
-var lang = a(5), country = a(6), region = a(7), out = a(8), token = "";
+var lang = a(5), country = a(6), region = a(7), driveC = a(8), out = a(9), token = "";
 var fso = new ActiveXObject("Scripting.FileSystemObject");
 
 function save(name, text) {
@@ -211,9 +211,9 @@ function verify() {
 
 function norm(p) {
   p = p.replace(/\\\\/g, "\\").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
-  var mark = "\\pfx\\drive_c\\";
-  var at = p.indexOf(mark);
-  return at < 0 ? p : "c:\\" + p.substring(at + mark.length);
+  var c = String(driveC || "").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+  if (c && p.indexOf("z:" + c + "\\") === 0) return "c:\\" + p.substring(3 + c.length);
+  return p;
 }
 
 var zone = "us";
@@ -1681,7 +1681,7 @@ def agent_job(root, action, uid, product="", folder="", locale="enUS", country="
         env = agent_env()
         cmd = [HEADLESS, os.path.join(CACHE, AGENT_RUNTIME), "--log", os.path.join(CACHE, AGENT_LOG), "--",
                os.path.abspath(sys.argv[0]), "agent-serve", action, uid, product or "-",
-               windows or "-", locale, country, region, "Z:" + base.replace("/", "\\")]
+               windows or "-", locale, country, region, os.path.realpath(drive_c(root)), "Z:" + base.replace("/", "\\")]
         say("%s %s through the Agent: %s" % (action, uid, " ".join(cmd)))
         before = {pid for pid, _ in wine_processes(pfx)}
         try:
@@ -1776,7 +1776,7 @@ def main(argv):
         LIBRARY = os.path.normpath(argv[1])
         argv = argv[2:]
     action = argv[0] if argv else "open"
-    if action == "agent-serve" and len(argv) == 9:
+    if action == "agent-serve" and len(argv) == 10:
         return agent_serve(steam_root(), argv[1:])
     if action == "agent-install" and len(argv) == 7 and GAME_UID.fullmatch(argv[1]) and PRODUCT.fullmatch(argv[2]) and argv[3].startswith("/") \
             and LOCALE.fullmatch(argv[4]) and COUNTRY.fullmatch(argv[5]) and REGION.fullmatch(argv[6]):

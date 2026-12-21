@@ -289,4 +289,19 @@ class BattleNetInstallTest {
         assertEquals(folder.canonicalPath, File(item.extra[BattleNetInstall.AGENT_FOLDER]!!).canonicalPath)
         assertNull(BattleNetInstall.updateFolder(CatalogItem(Store.BATTLENET, "wow", "World of Warcraft", null)))
     }
+
+    @Test fun anInstallingSidecarPinsTheAgentInstallRegion() {
+        val folder = Files.createTempDirectory("bnet-agent-region").toFile()
+        val title = BattleNet.title("diablo3")!!
+        try {
+            StoreGameSidecar(Store.BATTLENET, "diablo3", "Diablo III", "", state = StoreGameSidecar.STATE_INSTALLING).write(folder)
+            assertNull(BattleNetInstall.installingRegion(folder, title))
+            BattleNetDownload.pinInstallingRegion(folder, title, "cn")
+            assertEquals("cn", BattleNetInstall.installingRegion(folder, title))
+            StoreGameSidecar(Store.EPIC, "diablo3", "Diablo III", "", state = StoreGameSidecar.STATE_INSTALLING).write(folder)
+            assertFalse(BattleNetInstall.ownsInstallingSidecar(StoreGameSidecar.read(folder)!!, title))
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
 }

@@ -7,6 +7,7 @@ import runpy
 import shutil
 import stat
 import struct
+import subprocess
 import tempfile
 import time
 import unittest
@@ -1534,7 +1535,7 @@ class AgentTest(Temp):
     def test_the_driver_script_reads_its_arguments_in_the_order_they_are_passed(self):
         script = BNET["AGENT_SCRIPT"]
         self.assertIn("port = a(0), action = a(1), uid = a(2), product = a(3), dir = a(4)", script)
-        self.assertIn("lang = a(5), country = a(6), region = a(7), out = a(8)", script)
+        self.assertIn("lang = a(5), country = a(6), region = a(7), driveC = a(8), out = a(9)", script)
         self.assertIn(r'''"game_dir":"' + dir.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '","geo''', script)
         self.assertIn('"--internalclienttools"', (BIN / "droiddeck-battlenet").read_text())
 
@@ -1730,7 +1731,8 @@ class AgentJobTest(Harness):
         cmd = self.started[0]
         self.assertEqual(cmd[:4], ["/usr/local/bin/droiddeck-headless", str(self.tmp / "cache" / "agent-runtime"), "--log",
                                    str(self.tmp / "cache" / "agent.log")])
-        self.assertEqual(cmd[cmd.index("--") + 2:-1], ["agent-serve", "install", "gryphon", "gryphon", "Z:" + folder, "enUS", "USA", "US"])
+        self.assertEqual(cmd[cmd.index("--") + 2:-1], ["agent-serve", "install", "gryphon", "gryphon", "Z:" + folder, "enUS", "USA", "US",
+                                                        os.path.realpath(BNET["drive_c"](self.root))])
         self.assertEqual([kind for kind, _ in self.lines], ["STATE", "PROGRESS", "DONE"])
         self.assertEqual(json.loads(self.lines[-1][1]), {"install_dir": "Z:" + folder, "exe": "WarcraftRumble.exe", "version": "16.1.2.119725"})
 
@@ -2068,9 +2070,31 @@ class AgentJobTest(Harness):
         script = BNET["AGENT_SCRIPT"]
         self.assertIn("zone = region.toLowerCase();", script)
 
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_the_agent_folder_check_accepts_a_z_drive_alias_for_drive_c(self):
         script = BNET["AGENT_SCRIPT"]
-        self.assertIn(r'var mark = "\\pfx\\drive_c\\";', script)
+        start = script.index("function norm(p) {")
+        end = script.index("\n}\n", start) + 3
+        norm = script[start:end]
+        drive = os.path.realpath(BNET["drive_c"](self.root))
+        other = os.path.realpath(str(self.tmp / "Other" / "steamapps" / "compatdata" / BNET["APP_ID"] / "pfx" / "drive_c"))
+        values = json.dumps({
+            "drive": drive,
+            "thisZ": "Z:" + drive + "\\Games\\Diablo III",
+            "thisC": "C:\\Games\\Diablo III",
+            "otherZ": "Z:" + other + "\\Games\\Diablo III",
+            "want": "c:\\games\\diablo iii",
+        })
+        path = self.tmp / "norm_test.js"
+        path.write_text(
+            "var input = JSON.parse(process.argv[2]);\nvar driveC = input.drive;\n" + norm + "\n"
+            "const assert = require('assert');\n"
+            "assert.strictEqual(norm(input.thisZ), input.want);\n"
+            "assert.strictEqual(norm(input.thisC), input.want);\n"
+            "assert.notStrictEqual(norm(input.otherZ), input.want);\n"
+        )
+        result = subprocess.run(["node", str(path), values], capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class BattleNetFormTest(Temp):
