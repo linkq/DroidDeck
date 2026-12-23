@@ -146,7 +146,10 @@ object StoresState {
         store: Store, id: String, folder: java.io.File?, candidates: List<InstalledStoreGame>,
     ): InstalledStoreGame? {
         val matches = candidates.filter { it.sidecar.store == store && it.sidecar.id == id }
-        if (folder != null) return matches.firstOrNull { it.folder.absolutePath == folder.absolutePath }
+        if (folder != null) {
+            val target = runCatching { folder.canonicalFile }.getOrDefault(folder)
+            return matches.firstOrNull { runCatching { it.folder.canonicalFile }.getOrDefault(it.folder) == target }
+        }
         return matches.firstOrNull()
     }
 

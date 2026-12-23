@@ -2,6 +2,7 @@ package com.droiddeck.launcher.stores.battlenet
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.webkit.WebView
@@ -27,7 +28,7 @@ object BattleNetLibrary {
      * signed out until the page has moved itself on (in place, without a page load) to the overview.
      */
     fun onAccountPage(url: String?, root: Boolean = false): Boolean {
-        val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return false
+        val uri = url?.let { runCatching { Uri.parse(it) }.getOrNull() } ?: return false
         val path = uri.path.orEmpty()
         return BattleNetAuth.isAccountPageHost(uri.host) && (root || path.length > 1) && !path.startsWith("/oauth2") &&
             !path.startsWith("/callback") && !path.contains("/login")
@@ -93,8 +94,10 @@ object BattleNetLibrary {
         out.battleTag = details.battleTag || '';
         out.email = details.email || '';
         out.country = (state.accountCompletion && state.accountCompletion.accountCountry) || details.country || '';
+        if (!out.accountId && details.accountId != null) out.accountId = String(details.accountId);
         if (!out.battleTag || !out.email || !out.country) {
           const user = await get('/api/user');
+          if (!out.accountId && user.id != null) out.accountId = String(user.id);
           out.battleTag = out.battleTag || user.battleTag || '';
           out.email = out.email || user.email || '';
           out.country = out.country || user.country || '';
@@ -148,7 +151,17 @@ object BattleNetLibrary {
             return null
         }
         val pageId = if (json.isNull("accountId")) "" else json.opt("accountId")?.toString().orEmpty()
-        if (saved == null || !webAccountMatches(saved.accountId, pageId)) {
+        if (saved == null) {
+            StoresState.logLine("battlenet: the account page answered without a saved account; ignoring its response")
+            cached = null
+            return null
+        }
+        if (pageId.isEmpty()) {
+            StoresState.logLine("battlenet: the account page did not name its account id; ignoring its response")
+            cached = null
+            return null
+        }
+        if (!webAccountMatches(saved.accountId, pageId)) {
             StoresState.logLine("battlenet: the account page answered for a different account; ignoring its response")
             cached = null
             return null
@@ -274,7 +287,7 @@ object BattleNetLibrary {
                 web.webViewClient = object : WebViewClient() {
                     override fun onPageFinished(v: WebView, url: String) {
                         if (cancelled.get()) return
-                        val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return
+                        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return
                         val path = uri.path.orEmpty()
                         val login = path.startsWith("/login") || path.contains("/login/")
                         if (login && region == "cn" && BattleNetAuth.isAccountPageHost(uri.host) && !loginTried) {
@@ -285,11 +298,9 @@ object BattleNetLibrary {
                             return
                         }
                         if (region == "cn" && uri.host?.endsWith(".163.com") == true) {
-                            if (!quickTried) {
-                                quickTried = true
-                                StoresState.logLine("battlenet: trying the saved NetEase account")
-                                v.evaluateJavascript(NTES_QUICK_LOGIN) {}
-                            }
+                            if (!quickTried) StoresState.logLine("battlenet: trying the saved NetEase account")
+                            quickTried = true
+                            v.evaluateJavascript(NTES_QUICK_LOGIN) {}
                             main.postDelayed({ if (!cancelled.get() && !started && v.url == url) { result.set("{\"authenticated\":false}"); done.countDown() } }, 10000)
                             return
                         }

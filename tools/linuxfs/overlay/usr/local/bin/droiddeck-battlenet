@@ -146,7 +146,7 @@ function install() {
   var form = call("POST", "/install", '{"uid":"' + uid + '","instructions_patch_url":"http://' + patch + ':1119/' +
     product + '","instructions_product":"NGDP","monitor_pid":12345,"priority":{"insert_at_head":true,"value":900}}');
   save(".form", form);
-  if (form.indexOf('"' + lang + '"') < 0) lang = zone == "cn" ? "zhCN" : "enUS";
+  if (form.indexOf('"' + lang + '"') < 0) lang = zone == "cn" && form.indexOf('"zhCN"') >= 0 ? "zhCN" : "enUS";
   var locale = lang.toLowerCase();
   call("POST", "/install/" + uid, '{"account_country":"' + country + '","finalized":true,"game_dir":"' + dir.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '","geo_ip_country":"' +
     region + '","language":["' + locale + '"],"selected_asset_locale":"' + locale + '","selected_locale":"' + locale +
@@ -1648,7 +1648,7 @@ def agent_prepare(root, folder):
     return 0
 
 
-def agent_job(root, action, uid, product="", folder="", locale="enUS", country="USA", region="US", poll=None, wait=None, stall=None):
+def agent_job(root, action, uid, product="", folder="", locale="enUS", country="USA", region="US", poll=None, wait=None, stall=None, wait_ack=False):
     pfx = os.path.join(prefix(root), "pfx")
     if not installed(root) or agent_exe(root) is None:
         emit("ERROR", "client")
@@ -1684,7 +1684,21 @@ def agent_job(root, action, uid, product="", folder="", locale="enUS", country="
         if action == "install" or (action in ("update", "uninstall") and folder):
             windows = install_path(root, folder)
             heal_install_folder(folder)
+        if action == "install":
+            try:
+                os.unlink(os.path.join(folder, ".droiddeck-start-ack"))
+            except OSError:
+                pass
         emit("STATE", "starting")
+        if action == "install" and wait_ack:
+            ack = os.path.join(folder, ".droiddeck-start-ack")
+            deadline = time.monotonic() + 30
+            while not os.path.exists(ack) and time.monotonic() < deadline:
+                time.sleep(0.02)
+            try:
+                os.unlink(ack)
+            except OSError:
+                pass
         base = os.path.join(CACHE, "agent-%s" % uid)
         os.makedirs(CACHE, exist_ok=True)
         for suffix in (".json", ".game", ".form", ".error", ".uid"):
@@ -1796,7 +1810,7 @@ def main(argv):
         return agent_prepare(steam_root(), os.path.normpath(argv[1]))
     if action == "agent-install" and len(argv) == 7 and GAME_UID.fullmatch(argv[1]) and PRODUCT.fullmatch(argv[2]) and argv[3].startswith("/") \
             and LOCALE.fullmatch(argv[4]) and COUNTRY.fullmatch(argv[5]) and REGION.fullmatch(argv[6]):
-        return agent_job(steam_root(), "install", argv[1], argv[2], os.path.normpath(argv[3]), argv[4], argv[5], argv[6])
+        return agent_job(steam_root(), "install", argv[1], argv[2], os.path.normpath(argv[3]), argv[4], argv[5], argv[6], wait_ack=True)
     if action in ("agent-update", "agent-uninstall") and len(argv) == 2 and GAME_UID.fullmatch(argv[1]):
         return agent_job(steam_root(), action[len("agent-"):], argv[1])
     if action in ("agent-update", "agent-uninstall") and len(argv) == 3 and GAME_UID.fullmatch(argv[1]) and argv[2].startswith("/"):

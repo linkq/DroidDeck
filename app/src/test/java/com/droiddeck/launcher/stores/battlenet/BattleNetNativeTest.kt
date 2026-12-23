@@ -54,6 +54,24 @@ class BattleNetNativeTest {
         assertTrue(BattleNetLibrary.onAccountPage("https://account.battle.net/overview"))
     }
 
+    @Test fun anAccountPageUrlWithUnescapedCharactersIsStillRecognised() {
+        assertTrue(BattleNetLibrary.onAccountPage("https://account.battlenet.com.cn/overview?x=a|b c"))
+    }
+
+    @Test fun aStaleShortcutDoesNotOfferAnotherGamesSidecarForRemoval() {
+        val folder = java.nio.file.Files.createTempDirectory("removal-stale").toFile()
+        try {
+            StoreGameSidecar(Store.BATTLENET, "wow", "World of Warcraft", "Wow.exe").write(folder)
+            val shortcut = com.droiddeck.launcher.frontend.Library.SteamGame(
+                1, "Diablo III", null, com.droiddeck.launcher.frontend.Library.ADDED,
+                gameFiles = folder, source = Store.BATTLENET.id, storeId = "diablo3",
+            )
+            assertNull(com.droiddeck.launcher.frontend.GameRemoval.storeGame(shortcut))
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
     @Test fun aWineDpapiBlobRoundTripsOnlyForItsUserAndEntropy() {
         val blob = WineDpapi.protect(ticket.toByteArray(), BattleNetLaunch.ENTROPY, "steamuser")
         assertArrayEquals(ticket.toByteArray(), WineDpapi.unprotect(blob, BattleNetLaunch.ENTROPY, "steamuser"))

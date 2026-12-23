@@ -1548,7 +1548,7 @@ class AgentTest(Temp):
         script = BNET["AGENT_SCRIPT"]
         self.assertIn('var CHINA = {osi: "osic", s2: "s2_cn", anbs: "anbs_cn", diablo3: "d3cn"};', script)
         self.assertIn('var CHINA_PRODUCT = {osi: "osic", s2: "s2c", diablo3: "d3cn"};', script)
-        self.assertIn('if (form.indexOf(\'"\' + lang + \'"\') < 0) lang = zone == "cn" ? "zhCN" : "enUS";', script)
+        self.assertIn('if (form.indexOf(\'"\' + lang + \'"\') < 0) lang = zone == "cn" && form.indexOf(\'"zhCN"\') >= 0 ? "zhCN" : "enUS";', script)
         self.assertIn('country = "CHN";', script)
         self.assertIn('region = "CN";', script)
         self.assertIn('save(".uid", uid);', script)
@@ -2080,7 +2080,7 @@ class AgentJobTest(Harness):
             self.assertEqual(BNET["main"](["agent-update", "wow_classic", "/g/../g/Rumble"]), 0)
             self.assertEqual(BNET["main"](["agent-uninstall", "wow_classic", "/g/../g/"]), 0)
         self.assertEqual(calls, [
-            (("install", "gryphon", "gryphon", os.path.normpath("/g/Rumble"), "enUS", "USA", "US"), {}),
+            (("install", "gryphon", "gryphon", os.path.normpath("/g/Rumble"), "enUS", "USA", "US"), {"wait_ack": True}),
             (("update", "wow_classic"), {}),
             (("update", "wow_classic"), {"folder": os.path.normpath("/g/Rumble")}),
             (("uninstall", "wow_classic"), {"folder": os.path.normpath("/g")}),

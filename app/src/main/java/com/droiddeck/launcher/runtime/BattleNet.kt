@@ -234,7 +234,7 @@ object BattleNet {
     internal fun launchCode(games: List<Game>, uid: String, folder: File?): String? {
         val canonical = title(uid)?.uid ?: uid
         val same = games.filter { it.uid == canonical }
-        if (folder != null) return same.firstOrNull { it.folder.absolutePath == folder.absolutePath }?.code
+        if (folder != null) return same.firstOrNull { folderKey(it.folder) == folderKey(folder) }?.code
         return same.singleOrNull()?.code ?: title(uid)?.code
     }
 

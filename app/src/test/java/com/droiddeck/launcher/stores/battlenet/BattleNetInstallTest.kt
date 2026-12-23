@@ -295,6 +295,35 @@ class BattleNetInstallTest {
         }
     }
 
+    @Test fun cancellingAfterTheAgentStartsWithoutANewRegistrationDropsTheAttemptsInstallingRecord() {
+        val folder = Files.createTempDirectory("bnet-cancel-started").toFile()
+        val item = CatalogItem(Store.BATTLENET, "diablo3", "Diablo III", null)
+        val cleanup = BattleNetInstall.Cleanup().apply {
+            createdInstallingSidecar = true
+            agentStarted = true
+            registrationsBefore = emptySet()
+            effectiveUid = "d3cn"
+        }
+        val installer = BattleNetInstaller(org.robolectric.RuntimeEnvironment.getApplication(), item, folder, false, cleanup)
+        StoreGameSidecar(
+            Store.BATTLENET, "diablo3", "Diablo III", "", state = StoreGameSidecar.STATE_INSTALLING,
+            extra = mapOf(BattleNetDownload.REGION to "cn"),
+        ).write(folder)
+        try {
+            val active = BattleNetInstaller::class.java.getDeclaredField("active").apply { isAccessible = true }.get(installer)
+                as java.util.concurrent.atomic.AtomicBoolean
+            active.set(true)
+            val threads = com.droiddeck.launcher.stores.StoreInstalls.collectingDiscards { installer.cancel(deleteFiles = true) }
+            val ended = BattleNetInstaller::class.java.getDeclaredField("ended").apply { isAccessible = true }.get(installer)
+                as java.util.concurrent.CountDownLatch
+            ended.countDown()
+            threads.forEach { it.join(5000) }
+            assertNull(StoreGameSidecar.read(folder))
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
     @Test fun cancellingAfterAFailedAttemptLeavesItsFolderAlone() {
         val folder = Files.createTempDirectory("bnet-failed").toFile()
         val item = CatalogItem(Store.BATTLENET, "wow_classic", "World of Warcraft Classic", null)

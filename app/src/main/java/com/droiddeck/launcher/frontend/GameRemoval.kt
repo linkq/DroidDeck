@@ -44,8 +44,12 @@ object GameRemoval {
         val id = game.storeId
         if (store != null && id != null) StoresState.installedGame(store, id, folder)?.let { return it }
         val sidecar = StoreGameSidecar.read(folder)?.takeIf { it.isInstalled } ?: return null
+        if (store != null && id != null && (sidecar.store != store || !sameGame(sidecar.id, id, store))) return null
         return InstalledStoreGame(sidecar, folder)
     }
+
+    private fun sameGame(actual: String, expected: String, store: Store): Boolean =
+        actual == expected || store == Store.BATTLENET && com.droiddeck.launcher.runtime.BattleNet.sameTitle(actual, expected)
 
     private fun declares(manifest: File, appId: Int): Boolean =
         runCatching { manifest.readText() }.getOrNull()?.let { Regex("\"appid\"\\s+\"$appId\"").containsMatchIn(it) } == true
