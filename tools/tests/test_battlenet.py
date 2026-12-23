@@ -1735,6 +1735,7 @@ class AgentJobTest(Harness):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.child = Child
+        self.real_popen = BNET["subprocess"].Popen
         popen = mock.patch.object(BNET["subprocess"], "Popen", Child)
         popen.start()
         self.addCleanup(popen.stop)
@@ -2120,7 +2121,8 @@ class AgentJobTest(Harness):
             "assert.strictEqual(norm(input.thisC), input.want);\n"
             "assert.notStrictEqual(norm(input.otherZ), input.want);\n"
         )
-        result = subprocess.run(["node", str(path), values], capture_output=True, text=True, timeout=20)
+        with mock.patch.object(BNET["subprocess"], "Popen", self.real_popen):
+            result = subprocess.run(["node", str(path), values], capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
 
 
