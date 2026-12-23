@@ -13,10 +13,12 @@ import java.nio.file.StandardCopyOption
 object StoreInstalls {
     private const val TAG = "StoreInstalls"
 
-    fun begin(folder: File, store: Store, id: String, title: String, cover: String?, hero: String?) {
+    /** Writes a fresh installing record; false when a finished or updating record already owns the folder. */
+    fun begin(folder: File, store: Store, id: String, title: String, cover: String?, hero: String?): Boolean {
         val before = StoreGameSidecar.read(folder)
-        if (before?.isInstalled == true || before?.state == StoreGameSidecar.STATE_UPDATING) return
+        if (before?.isInstalled == true || before?.state == StoreGameSidecar.STATE_UPDATING) return false
         StoreGameSidecar(store, id, title, exe = "", cover = cover, hero = hero, state = StoreGameSidecar.STATE_INSTALLING).write(folder)
+        return true
     }
 
     @JvmStatic

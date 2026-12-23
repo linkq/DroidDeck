@@ -7,6 +7,7 @@ import runpy
 import shutil
 import stat
 import struct
+import subprocess
 import tempfile
 import time
 import unittest
@@ -301,6 +302,11 @@ class DriveTest(Temp):
         library.mkdir(parents=True)
         self.assertEqual(BNET["install_path"](self.root, str(library) + "/"), "Z:" + str(library))
         self.assertFalse(self.devices.exists())
+
+    def test_a_folder_inside_the_prefix_gets_the_c_drive_path(self):
+        folder = Path(BNET["drive_c"](self.root)) / "Games/StarCraft"
+        folder.mkdir(parents=True)
+        self.assertEqual(BNET["install_path"](self.root, str(folder)), "C:\\Games\\StarCraft")
 
     def test_a_library_on_another_volume_gets_a_drive_at_the_volume_root(self):
         self.assertEqual(BNET["install_path"](self.root, str(self.library)), "D:\\Games\\Battle.net")
@@ -1662,7 +1668,7 @@ class AgentTest(Temp):
     def test_the_driver_script_reads_its_arguments_in_the_order_they_are_passed(self):
         script = BNET["AGENT_SCRIPT"]
         self.assertIn("port = a(0), action = a(1), uid = a(2), product = a(3), dir = a(4)", script)
-        self.assertIn("lang = a(5), country = a(6), region = a(7), out = a(8)", script)
+        self.assertIn("lang = a(5), country = a(6), region = a(7), driveC = a(8), out = a(9)", script)
         self.assertIn(r'''"game_dir":"' + dir.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '","geo''', script)
         self.assertIn('"--internalclienttools"', (BIN / "droiddeck-battlenet").read_text())
 
@@ -1670,6 +1676,15 @@ class AgentTest(Temp):
         script = BNET["AGENT_SCRIPT"]
         self.assertIn('var patch = zone == "cn" ? "cn.patch.battlenet.com.cn" : zone + ".patch.battle.net";', script)
         self.assertIn("+ patch + ':1119/'", script)
+
+    def test_the_driver_maps_chinese_installs_to_their_own_uid_product_and_locale(self):
+        script = BNET["AGENT_SCRIPT"]
+        self.assertIn('var CHINA = {osi: "osic", s2: "s2_cn", anbs: "anbs_cn", diablo3: "d3cn"};', script)
+        self.assertIn('var CHINA_PRODUCT = {osi: "osic", s2: "s2c", diablo3: "d3cn"};', script)
+        self.assertIn('if (form.indexOf(\'"\' + lang + \'"\') < 0) lang = zone == "cn" && form.indexOf(\'"zhCN"\') >= 0 ? "zhCN" : "enUS";', script)
+        self.assertIn('country = "CHN";', script)
+        self.assertIn('region = "CN";', script)
+        self.assertIn('save(".uid", uid);', script)
 
     def test_the_driver_maps_game_dir_errors_to_readable_reasons(self):
         script = BNET["AGENT_SCRIPT"]
@@ -1799,6 +1814,33 @@ class InstallFolderHealTest(Temp):
         self.assertEqual(stat.S_IMODE(payload.stat().st_mode), 0o400)
 
 
+class AgentPrepareTest(Temp):
+    root = "/steam"
+
+    def test_prepare_creates_checks_and_heals_the_folder(self):
+        folder = "/Games/Battle.net/Diablo III"
+        calls = []
+        with mock.patch.dict(BNET, {
+            "install_path": lambda root, path: calls.append(("path", root, path)) or "Z:" + path,
+            "heal_install_folder": lambda path: calls.append(("heal", path)),
+        }), mock.patch.object(BNET["os"], "makedirs") as makedirs:
+            self.assertEqual(0, BNET["agent_prepare"](self.root, folder))
+        makedirs.assert_called_once_with(folder, exist_ok=True)
+        self.assertEqual([("path", self.root, folder), ("heal", folder)], calls)
+
+    def test_prepare_rejects_an_invalid_folder(self):
+        for folder in ("relative/dir", '/g/"x"', "/g/\\x"):
+            self.assertEqual(2, BNET["agent_prepare"](self.root, folder))
+
+    def test_main_dispatches_agent_prepare(self):
+        calls = []
+        with mock.patch.dict(BNET, {"agent_prepare": lambda root, folder: calls.append((root, folder)) or 0,
+                                    "steam_root": lambda: self.root}):
+            self.assertEqual(0, BNET["main"](["agent-prepare", "/g/../g/Rumble"]))
+        self.assertEqual([(self.root, os.path.normpath("/g/Rumble"))], calls)
+        self.assertEqual(2, BNET["main"](["agent-prepare", "relative/dir"]))
+
+
 class AgentJobTest(Harness):
     def setUp(self):
         super().setUp()
@@ -1826,6 +1868,7 @@ class AgentJobTest(Harness):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.child = Child
+        self.real_popen = BNET["subprocess"].Popen
         popen = mock.patch.object(BNET["subprocess"], "Popen", Child)
         popen.start()
         self.addCleanup(popen.stop)
@@ -1849,7 +1892,8 @@ class AgentJobTest(Harness):
         cmd = self.started[0]
         self.assertEqual(cmd[:4], ["/usr/local/bin/droiddeck-headless", str(self.tmp / "cache" / "agent-runtime"), "--log",
                                    str(self.tmp / "cache" / "agent.log")])
-        self.assertEqual(cmd[cmd.index("--") + 2:-1], ["agent-serve", "install", "gryphon", "gryphon", "Z:" + folder, "enUS", "USA", "US"])
+        self.assertEqual(cmd[cmd.index("--") + 2:-1], ["agent-serve", "install", "gryphon", "gryphon", "Z:" + folder, "enUS", "USA", "US",
+                                                        os.path.realpath(BNET["drive_c"](self.root))])
         self.assertEqual([kind for kind, _ in self.lines], ["STATE", "PROGRESS", "DONE"])
         self.assertEqual(json.loads(self.lines[-1][1]), {"install_dir": "Z:" + folder, "exe": "WarcraftRumble.exe", "version": "16.1.2.119725"})
 
@@ -1927,6 +1971,18 @@ class AgentJobTest(Harness):
             values["heal_install_folder"].assert_not_called()
         self.assertIn("agent-serve", self.started[0])
         self.assertEqual(json.loads(self.lines[-1][1])["version"], "2")
+
+    def test_the_effective_uid_is_reported_for_cancelling_a_china_install(self):
+        self.install()
+        folder = str(self.tmp / "Games/Battle.net/Diablo III")
+        self.files = {
+            ".uid": "d3cn",
+            ".json": json.dumps({"progress": 1.0}),
+            ".game": json.dumps({"installed": True, "playable": True, "install_dir": "Z:" + folder, "local_version": "2"}),
+        }
+        self.assertEqual(BNET["agent_job"](self.root, "install", "diablo3", "d3cn", folder, "zhCN", "CHN", "CN", poll=0), 0)
+        self.assertIn(("UID", "d3cn"), self.lines)
+        self.assertEqual(json.loads(self.lines[-1][1]).get("uid"), "d3cn")
 
     def test_a_game_left_unplayable_is_not_reported_as_done(self):
         self.install()
@@ -2144,16 +2200,63 @@ class AgentJobTest(Harness):
 
     def test_only_valid_arguments_start_a_job(self):
         calls = []
-        with mock.patch.dict(BNET, {"agent_job": lambda *a, **k: calls.append(a[1:]) or 0}):
+        with mock.patch.dict(BNET, {"agent_job": lambda *a, **k: calls.append((a[1:], k)) or 0}):
             for argv in (["agent-install", "gryphon", "gryphon", "relative/dir", "enUS", "USA", "US"],
                          ["agent-install", "gryphon", "Gry phon", "/g", "enUS", "USA", "US"],
                          ["agent-install", "gryphon", "gryphon", "/g", "english", "USA", "US"],
-                         ["agent-update"], ["agent-uninstall", "Gryphon"]):
+                         ["agent-update"], ["agent-uninstall", "Gryphon"],
+                         ["agent-update", "gryphon", "relative/dir"],
+                         ["agent-uninstall", "gryphon", "relative/dir"]):
                 with self.subTest(argv):
                     self.assertEqual(BNET["main"](argv), 2)
             self.assertEqual(BNET["main"](["agent-install", "gryphon", "gryphon", "/g/../g/Rumble", "enUS", "USA", "US"]), 0)
             self.assertEqual(BNET["main"](["agent-update", "wow_classic"]), 0)
-        self.assertEqual(calls, [("install", "gryphon", "gryphon", "/g/Rumble", "enUS", "USA", "US"), ("update", "wow_classic")])
+            self.assertEqual(BNET["main"](["agent-update", "wow_classic", "/g/../g/Rumble"]), 0)
+            self.assertEqual(BNET["main"](["agent-uninstall", "wow_classic", "/g/../g/"]), 0)
+        self.assertEqual(calls, [
+            (("install", "gryphon", "gryphon", os.path.normpath("/g/Rumble"), "enUS", "USA", "US"), {"wait_ack": True}),
+            (("update", "wow_classic"), {}),
+            (("update", "wow_classic"), {"folder": os.path.normpath("/g/Rumble")}),
+            (("uninstall", "wow_classic"), {"folder": os.path.normpath("/g")}),
+        ])
+
+    def test_an_update_and_uninstall_check_the_folder_the_agent_reports(self):
+        script = BNET["AGENT_SCRIPT"]
+        self.assertIn('var actual = field(s, "install_dir");', script)
+        self.assertIn("if (norm(actual) != norm(dir))", script)
+        self.assertIn("function update() {\n  verify();", script)
+        self.assertIn("function uninstall() {\n  verify();", script)
+
+    def test_the_selected_account_region_drives_the_agents_zone(self):
+        script = BNET["AGENT_SCRIPT"]
+        self.assertIn("zone = region.toLowerCase();", script)
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_the_agent_folder_check_accepts_a_z_drive_alias_for_drive_c(self):
+        script = BNET["AGENT_SCRIPT"]
+        start = script.index("function norm(p) {")
+        end = script.index("\n}\n", start) + 3
+        norm = script[start:end]
+        drive = os.path.realpath(BNET["drive_c"](self.root))
+        other = os.path.realpath(str(self.tmp / "Other" / "steamapps" / "compatdata" / BNET["APP_ID"] / "pfx" / "drive_c"))
+        values = json.dumps({
+            "drive": drive,
+            "thisZ": "Z:" + drive + "\\Games\\Diablo III",
+            "thisC": "C:\\Games\\Diablo III",
+            "otherZ": "Z:" + other + "\\Games\\Diablo III",
+            "want": "c:\\games\\diablo iii",
+        })
+        path = self.tmp / "norm_test.js"
+        path.write_text(
+            "var input = JSON.parse(process.argv[2]);\nvar driveC = input.drive;\n" + norm + "\n"
+            "const assert = require('assert');\n"
+            "assert.strictEqual(norm(input.thisZ), input.want);\n"
+            "assert.strictEqual(norm(input.thisC), input.want);\n"
+            "assert.notStrictEqual(norm(input.otherZ), input.want);\n"
+        )
+        with mock.patch.object(BNET["subprocess"], "Popen", self.real_popen):
+            result = subprocess.run(["node", str(path), values], capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class BattleNetFormTest(Temp):

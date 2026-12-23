@@ -109,10 +109,14 @@ object GameRemoval {
         val folder = game.gameFiles ?: return null
         val store = Store.byId(game.source)
         val id = game.storeId
-        if (store != null && id != null) StoresState.installedGame(store, id)?.let { return it }
+        if (store != null && id != null) StoresState.installedGame(store, id, folder)?.let { return it }
         val sidecar = StoreGameSidecar.read(folder)?.takeIf { it.isInstalled } ?: return null
+        if (store != null && id != null && (sidecar.store != store || !sameGame(sidecar.id, id, store))) return null
         return InstalledStoreGame(sidecar, folder)
     }
+
+    private fun sameGame(actual: String, expected: String, store: Store): Boolean =
+        actual == expected || store == Store.BATTLENET && com.droiddeck.launcher.runtime.BattleNet.sameTitle(actual, expected)
 
     private fun leftover(game: Library.SteamGame): SteamFiles? {
         val manifest = game.manifest?.takeIf(File::isFile) ?: return null

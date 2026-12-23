@@ -1108,18 +1108,20 @@ def prepare_battlenet(folder, sidecar, compat_data, launch_dir, proton="", ask_a
     if made not in ("present", "created"):
         return "prefix " + made
     with prefix_lock(compat_data):
-        return prepare_battlenet_locked(sidecar, compat_data, launch_dir, ask_app)
+        return prepare_battlenet_locked(folder, sidecar, compat_data, launch_dir, ask_app)
 
 
 STALE_TOKEN = "stale-token"
 
 
-def prepare_battlenet_locked(sidecar, compat_data, launch_dir, ask_app):
+def prepare_battlenet_locked(folder, sidecar, compat_data, launch_dir, ask_app):
     if not wait_for_server(Path(compat_data) / "pfx"):
         return "%s: prefix-in-use, so the options of an earlier launch could not be replaced" % STALE_TOKEN
     extra = sidecar.get("extra") if isinstance(sidecar.get("extra"), dict) else {}
     answer = (ask_app or ask)(Path(launch_dir) / "stores", {"op": "battlenet-launch", "store": "battlenet", "id": str(sidecar.get("id")),
-                                                          "user": prefix_user(compat_data), "locale": str(extra.get("locale") or "")},
+                                                          "user": prefix_user(compat_data), "locale": str(extra.get("locale") or ""),
+                                                          "region": str(extra.get("region") or ""), "folder": str(folder),
+                                                          "prefix": os.path.basename(str(compat_data).rstrip("/"))},
                               timeout=BATTLENET_ASK_WAIT)
     if not isinstance(answer, dict) or not answer.get("ok"):
         if answer is None:

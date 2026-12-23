@@ -52,7 +52,6 @@ internal class BattleNetDownload(
 
     private fun install(handle: DownloadQueue.JobHandle): String? {
         val title = BattleNet.title(item.id) ?: throw IllegalStateException(app.getString(R.string.bnet_dl_failed, item.id))
-        val product = title.product ?: throw IllegalStateException(app.getString(R.string.bnet_dl_failed, item.id))
         handle.stage(DownloadStage.MANIFEST, app.getString(R.string.bnet_dl_starting))
         val previous = StoreGameSidecar.read(folder)
         val cover = item.tallImageUrl ?: item.imageUrl
@@ -65,18 +64,21 @@ internal class BattleNetDownload(
         if (needsInstalledBranch(item, folder, previous?.isInstalled == true) && installed == null) {
             throw IllegalStateException(app.getString(R.string.bnet_dl_failed, "the installed branch is unknown"))
         }
-        val region = installed ?: BattleNetAuth.account(app)?.region ?: BattleNetAuth.defaultRegion()
-        // An update keeps the language the game is installed in; only a new install takes the device's.
+        val region = installed ?: BattleNetAuth.account(app)?.region ?: BattleNetAuth.signInRegion(app)
+        pinInstallingRegion(folder, title, region)
+        val identity = BattleNet.identity(title, region)
+        val product = identity.product ?: throw IllegalStateException(app.getString(R.string.bnet_dl_failed, item.id))
+        // An update keeps the language the game is installed in; only a new install takes the device's, or China's.
         val installedLocale = BattleNetInstall.installedLocale(folder, previous?.extra?.get(LOCALE))
         if (needsInstalledBranch(item, folder, previous?.isInstalled == true) && installedLocale == null) {
             throw IllegalStateException(app.getString(R.string.bnet_dl_failed, "the installed language is unknown"))
         }
-        val locale = installedLocale ?: BattleNetInstall.localeTag(app)
+        val locale = installedLocale ?: (if (region == "cn") "zhCN" else BattleNetInstall.localeTag(app))
         val tier = StoreDownloadTier.current(app)
         handle.log("battlenet: \"${item.title}\" product=$product region=$region locale=$locale tier=${tier.id}")
         val request = JSONObject()
             .put("product", product)
-            .put("uid", title.uid)
+            .put("uid", BattleNet.installUid(title, region))
             .put("region", region)
             .put("locale", locale)
             .put("keepLocale", installedLocale != null)
@@ -85,7 +87,7 @@ internal class BattleNetDownload(
             .put("processWorkers", tier.processWorkers)
             .put("caBundle", "")
         // A folder can hold another game's record (folder names come from titles): that record is never switched or replaced.
-        fun ownsRecord(record: StoreGameSidecar) = record.store == Store.BATTLENET && BattleNet.title(record.id)?.code == title.code
+        fun ownsRecord(record: StoreGameSidecar) = record.store == Store.BATTLENET && BattleNet.sameTitle(record.id, title.uid)
         val shown = AtomicLong(-1)
         val downloading = AtomicBoolean(false)
         val listener = object : AmazonNative.InstallListener {
@@ -140,7 +142,7 @@ internal class BattleNetDownload(
         }
         handle.stage(DownloadStage.INSTALL, app.getString(R.string.stores_registering))
         // The record names the language that was installed, which a new install may have had to fall back from.
-        val sidecar = sidecar(title, result, region, result.optString("locale").ifEmpty { locale }, cover, previous)
+        val sidecar = sidecar(title, result, region, product, result.optString("locale").ifEmpty { locale }, cover, previous)
         try {
             StoreInstalls.complete(app, folder, sidecar, onStep = { done, steps -> handle.stageProgress(done.toLong(), steps.toLong()) })
         } catch (e: Exception) {
@@ -149,20 +151,20 @@ internal class BattleNetDownload(
             throw e
         }
         StoresState.post {
-            BattleNetInstall.updates.remove(title.uid)
+            BattleNetInstall.updates.remove(BattleNetInstall.updateKey(title.uid, folder))
             StoresState.notifyLibraryChanged(app)
         }
         return folder.path
     }
 
-    private fun sidecar(title: BattleNet.Title, result: JSONObject, region: String, locale: String, cover: String?, previous: StoreGameSidecar?): StoreGameSidecar {
+    private fun sidecar(title: BattleNet.Title, result: JSONObject, region: String, product: String, locale: String, cover: String?, previous: StoreGameSidecar?): StoreGameSidecar {
         val layout = result.optJSONObject("layout") ?: JSONObject()
-        val launch = launchOf(title, layout)
+        val launch = launchOf(title, layout, region)
         return StoreGameSidecar(
             Store.BATTLENET, title.uid, item.title, exe = launch.exe, workdir = launch.workdir, args = launch.args,
             installVersion = result.optString("version"), installedAt = previous?.installedAt?.takeIf { it > 0 } ?: System.currentTimeMillis(),
             cover = cover ?: previous?.cover, hero = item.imageUrl ?: previous?.hero, cloud = false,
-            extra = mapOf(REGION to region, LOCALE to locale, PRODUCT to (title.product ?: ""), BUILD to result.optString("buildConfig"))
+            extra = mapOf(REGION to region, LOCALE to locale, PRODUCT to product, BUILD to result.optString("buildConfig"))
                 .filterValues { it.isNotEmpty() },
         )
     }
@@ -199,8 +201,19 @@ internal class BattleNetDownload(
         internal fun needsInstalledBranch(item: CatalogItem, folder: File, recordedInstalled: Boolean): Boolean =
             recordedInstalled || BattleNetInstall.updateFolder(item) != null || File(folder, BattleNetInstall.BUILD_INFO).isFile
 
+        /** Keeps an installing record's first chosen region so an interrupted retry cannot switch its product or UID. */
+        internal fun pinInstallingRegion(folder: File, title: BattleNet.Title, region: String) {
+            val record = StoreGameSidecar.read(folder) ?: return
+            if (record.store != Store.BATTLENET || record.state != StoreGameSidecar.STATE_INSTALLING ||
+                !BattleNet.sameTitle(record.id, title.uid) || !record.extra[REGION].isNullOrEmpty()) return
+            record.copy(extra = record.extra + (REGION to region)).write(folder)
+        }
+
         /** The uid Battle.net passes as `-uid`: the install uid, which for WoW Forever is its product code. */
-        fun launchUid(title: BattleNet.Title): String = if (title.product == "wowf") "wowf" else title.uid
+        fun launchUid(title: BattleNet.Title, region: String = ""): String {
+            val identity = BattleNet.identity(title, region)
+            return if (identity.product == "wowf") "wowf" else BattleNet.installUid(title, region)
+        }
 
         /**
          * How Battle.net starts a game from its product configuration: the sign-on argument first when
@@ -209,18 +222,19 @@ internal class BattleNetDownload(
         /** Products whose 64-bit client stops in its ClientSdk.dll under Proton here, while the 32-bit one runs. */
         private val THIRTY_TWO_BIT = setOf("s1")
 
-        fun launchOf(title: BattleNet.Title, layout: JSONObject): Launch {
+        fun launchOf(title: BattleNet.Title, layout: JSONObject, region: String = ""): Launch {
+            val identity = BattleNet.identity(title, region)
             val subfolder = layout.optString("subfolder").trim('/')
-            val pick = layout.optString("exe32").takeIf { title.product in THIRTY_TWO_BIT && it.isNotEmpty() } ?: layout.optString("exe")
+            val pick = layout.optString("exe32").takeIf { identity.product in THIRTY_TWO_BIT && it.isNotEmpty() } ?: layout.optString("exe")
             val exe = pick.replace('\\', '/').trimStart('/')
             val args = ArrayList<String>()
             layout.optString("sso").takeIf { it.isNotEmpty() }?.let(args::add)
-            if (title.code.startsWith("WoW")) args.add("-launcherlogin")
+            if (identity.code.startsWith("WoW")) args.add("-launcherlogin")
             val own = layout.optJSONArray("args") ?: JSONArray()
             for (i in 0 until own.length()) own.optString(i).takeIf { it.isNotEmpty() && it !in args }?.let(args::add)
-            if (title.product == "wow_anniversary") args.add("-initialgamemode=bccfresh")
+            if (identity.product == "wow_anniversary") args.add("-initialgamemode=bccfresh")
             args.add("-uid")
-            args.add(launchUid(title))
+            args.add(launchUid(title, region))
             return Launch(if (subfolder.isEmpty()) exe else "$subfolder/$exe", subfolder, args)
         }
     }

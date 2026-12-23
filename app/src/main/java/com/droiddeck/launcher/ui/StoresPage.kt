@@ -653,8 +653,37 @@ private fun SignInButton(store: Store, large: Boolean = false, inert: Boolean = 
     if (askKey) ItchKeyDialog { askKey = false }
     Box(Modifier.onGloballyPositioned { placed[0] = it }) {
         PrimaryButton(stringResource(R.string.stores_signin), main = true, large = large, icon = if (large) Icons.AutoMirrored.Filled.Login else null) {
-            if (inert) android.widget.Toast.makeText(ctx, R.string.dev_preview_read_only, android.widget.Toast.LENGTH_SHORT).show()
-            else startStoreSignIn(ctx, store, placed[0]?.takeIf { it.isAttached }?.boundsInRoot(), colors.primary) { askKey = true }
+            if (inert) {
+                android.widget.Toast.makeText(ctx, R.string.dev_preview_read_only, android.widget.Toast.LENGTH_SHORT).show()
+                return@PrimaryButton
+            }
+            val from = placed[0]?.takeIf { it.isAttached }?.boundsInRoot()
+            if (store != Store.BATTLENET || from == null) {
+                startStoreSignIn(ctx, store, from, colors.primary) { askKey = true }
+                return@PrimaryButton
+            }
+            val current = com.droiddeck.launcher.stores.battlenet.BattleNetAuth.signInRegion(ctx)
+            val regions = listOf("us" to "US", "eu" to "EU", "kr" to "KR", "cn" to "CN")
+            val focused = regions.indexOfFirst { it.first == current }.coerceAtLeast(0)
+            Steps.ask(StepAsk(
+                anchor = from, side = StepSide.Right, accent = colors.primary, pillCorner = 12.dp, items = 5, maxWidth = 320.dp,
+                handle = { Text(store.label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.primary, maxLines = 1) },
+            ) {
+                StepTitle(store.label)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    regions.forEachIndexed { i, (region, label) ->
+                        StepChoice(
+                            label,
+                            selected = current == region,
+                            modifier = Modifier.stepItem(1 + i).then(if (i == focused) Modifier.focusRequester(first) else Modifier),
+                        ) {
+                            com.droiddeck.launcher.stores.battlenet.BattleNetAuth.setSignInRegion(ctx, region)
+                            Steps.fold()
+                            startStoreSignIn(ctx, store, placed[0]?.takeIf { it.isAttached }?.boundsInRoot(), colors.primary) { askKey = true }
+                        }
+                    }
+                }
+            })
         }
     }
 }

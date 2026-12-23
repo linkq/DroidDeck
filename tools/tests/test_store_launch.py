@@ -1494,7 +1494,7 @@ class BattleNetLaunchOptions(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        self.compat_data = self.root / 'compatdata/3000000001'
+        self.compat_data = self.root / 'compatdata/2596113170'
         (self.compat_data / 'pfx/drive_c/users/steamuser').mkdir(parents=True)
         (self.compat_data / 'pfx/drive_c/users/Public').mkdir(parents=True)
         (self.compat_data / 'pfx/user.reg').write_text('WINE REGISTRY Version 2\n')
@@ -1524,7 +1524,8 @@ class BattleNetLaunchOptions(unittest.TestCase):
         state, asked = self.prepare({'ok': True, 'code': 'S1', 'values': self.VALUES,
                                      'keys': [{'code': 'BNA', 'values': [['REGION', 'sz', 'EU']]}]})
         self.assertEqual('launch options for S1 written (6 values, 2 keys)', state)
-        self.assertEqual({'op': 'battlenet-launch', 'store': 'battlenet', 'id': 's1', 'user': 'steamuser', 'locale': 'deDE'}, asked[0])
+        self.assertEqual({'op': 'battlenet-launch', 'store': 'battlenet', 'id': 's1', 'user': 'steamuser', 'locale': 'deDE', 'region': '',
+                          'folder': str(self.folder), 'prefix': '2596113170'}, asked[0])
         reg = (self.compat_data / 'pfx/user.reg').read_text()
         self.assertIn(r'[Software\\Blizzard Entertainment\\Battle.net\\Launch Options\\S1]', reg)
         self.assertIn('"REGION"="EU"', reg)

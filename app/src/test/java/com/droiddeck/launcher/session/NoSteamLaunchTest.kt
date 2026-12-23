@@ -100,6 +100,23 @@ class NoSteamLaunchTest {
         assertNull(NoSteamLaunch.command(shortcut, linux))
     }
 
+    @Test fun aNativeChinaGameUsesTheLaunchCodeFromItsInstalledSidecar() {
+        val folder = File(context.cacheDir, "native-d3").apply { deleteRecursively(); mkdirs() }
+        try {
+            com.droiddeck.launcher.stores.StoreGameSidecar(
+                com.droiddeck.launcher.stores.Store.BATTLENET, "diablo3", "Diablo III", "Diablo III.exe",
+                extra = mapOf(com.droiddeck.launcher.stores.battlenet.BattleNetDownload.REGION to "cn"),
+            ).write(folder)
+            val game = Library.SteamGame(123, "Diablo III", null, Library.ADDED, gameFiles = folder,
+                source = com.droiddeck.launcher.stores.Store.BATTLENET.id, storeId = "diablo3")
+            val command = NoSteamLaunch.command(context, game, null)!!
+            assertEquals(NoSteamLaunch.BATTLENET, command.program)
+            assertEquals(listOf("launch", "D3CN"), command.args)
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
     @Test fun theRunningSessionIsNamedAfterItsGame() {
         val command = NoSteamLaunch.command(steamGame, null)!!
         assertNull(NoSteamLaunch.nameFor(command.program, command.args))
