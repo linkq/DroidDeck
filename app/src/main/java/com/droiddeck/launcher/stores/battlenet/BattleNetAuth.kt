@@ -30,14 +30,45 @@ object BattleNetAuth {
      */
     fun host(region: String): String = if (region == "cn") "account.battlenet.com.cn" else "$region.battle.net"
 
-    fun loginUrl(region: String, code: String): String =
-        "https://${host(region)}/login/${if (region == "cn") "zh" else "en"}/?externalChallenge=login&app=${Uri.encode(code)}"
+    /** The account pages' OAuth entry. China's accounts live on its own site, not the global one. */
+    fun accountPageUrl(region: String): String =
+        "https://${if (region == "cn") "account.battlenet.com.cn" else "account.battle.net"}/oauth2/authorization/account-settings"
+
+    /** Whether [host] is an account pages host: the global site or its China counterpart. */
+    fun isAccountPageHost(host: String?): Boolean = host == "account.battle.net" || host == "account.battlenet.com.cn"
+
+    /**
+     * China's login service answers the install-and-launch code D3CN with a verification error; it takes
+     * Diablo III under the product-family code D3, and the ticket is still kept for the D3CN launch.
+     */
+    private val CN_LOGIN_APPS = mapOf("D3CN" to "D3")
+
+    fun loginUrl(region: String, code: String): String {
+        val app = if (region == "cn") CN_LOGIN_APPS[code.uppercase(Locale.ROOT)] ?: code else code
+        return "https://${host(region)}/login/${if (region == "cn") "zh" else "en"}/?externalChallenge=login&app=${Uri.encode(app)}"
+    }
 
     internal fun defaultRegion(locale: Locale = Locale.getDefault()): String = when (locale.country.uppercase(Locale.ROOT)) {
         "CN" -> "cn"
         "KR", "TW", "HK", "MO" -> "kr"
         in EU -> "eu"
         else -> "us"
+    }
+
+    private val REGIONS = setOf("us", "eu", "kr", "cn")
+    private const val PREFS = "droiddeck_battlenet"
+    private const val SIGN_IN_REGION = "sign_in_region"
+
+    /** The region chosen for the next sign-in, or the device's region before the first choice. */
+    fun signInRegion(context: Context): String {
+        val saved = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(SIGN_IN_REGION, null)
+        return saved?.takeIf { it in REGIONS } ?: defaultRegion()
+    }
+
+    fun setSignInRegion(context: Context, region: String) {
+        val value = region.lowercase(Locale.ROOT)
+        if (value !in REGIONS) return
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(SIGN_IN_REGION, value).apply()
     }
 
     /** The one endpoint the login ends on: `http://localhost:0/`. */
@@ -77,7 +108,14 @@ object BattleNetAuth {
         if (json.optString("kind") != KIND) return null
         val tickets = HashMap<String, Pair<String, Long>>()
         json.optJSONObject("tickets")?.let { t ->
-            t.keys().forEach { code -> t.optJSONObject(code)?.let { o -> tickets[code] = o.optString("st") to o.optLong("at") } }
+            t.keys().asSequence().sortedBy { if (':' in it) 1 else 0 }.forEach { key ->
+                val o = t.optJSONObject(key) ?: return@forEach
+                val st = o.optString("st")
+                val slot = if (':' in key) key else ticketKey(regionOf(st), key)
+                val at = o.optLong("at")
+                val known = tickets[slot]
+                if (known == null || at >= known.second) tickets[slot] = st to at
+            }
         }
         return Account(
             json.optString("region", "us"), json.optString("account"), json.optString("battle_tag"), tickets,
@@ -127,14 +165,26 @@ object BattleNetAuth {
         val account = ticket.substringAfterLast('-')
         val sameAccount = old?.optString("account") == account
         val tickets = if (sameAccount) old?.optJSONObject("tickets") ?: JSONObject() else JSONObject()
-        tickets.put(code, JSONObject().put("st", ticket).put("at", System.currentTimeMillis()))
+        for (key in tickets.keys().asSequence().filter { ':' !in it }.toList()) {
+            val value = tickets.optJSONObject(key) ?: continue
+            val regional = ticketKey(regionOf(value.optString("st")), key)
+            val known = tickets.optJSONObject(regional)
+            if (known == null || value.optLong("at") > known.optLong("at")) tickets.put(regional, value)
+        }
+        val region = regionOf(ticket)
+        val slot = ticketKey(region, code)
+        val entry = JSONObject().put("st", ticket).put("at", System.currentTimeMillis())
+        tickets.put(slot, entry)
+        // Older launchers look tickets up by the plain code key; keep the alias so a rollback still finds the game's ticket.
+        tickets.put(code, entry)
         val tag = battleTag ?: old?.optString("battle_tag")?.takeIf { sameAccount && it.isNotEmpty() }.orEmpty()
-        val record = JSONObject().put("kind", KIND).put("region", regionOf(ticket)).put("account", account).put("battle_tag", tag)
+        val record = JSONObject().put("kind", KIND).put("region", region).put("account", account).put("battle_tag", tag)
             .put("display_name", tag.ifEmpty { app.getString(R.string.bnet_name) }).put("tickets", tickets)
         if (sameAccount) for (key in listOf("email", "country")) old?.optString(key)?.takeIf { it.isNotEmpty() }?.let { record.put(key, it) }
         StoreAccounts.write(app, Store.BATTLENET, record)
+        setSignInRegion(app, region)
         val (back, backUnreadable) = StoreAccounts.readWithStatus(app, Store.BATTLENET)
-        val kept = back?.optJSONObject("tickets")?.optJSONObject(code)?.optString("st")
+        val kept = back?.optJSONObject("tickets")?.optJSONObject(slot)?.optString("st")
         if (kept != ticket) {
             // A read-back that failed for now may be hiding a replacement that was stored: the old account's
             // games must not outlive it. One that read the old file back found nothing replaced.
@@ -177,8 +227,10 @@ object BattleNetAuth {
      */
     internal fun forgetTicketSession(region: String, done: () -> Unit) {
         val host = host(region)
-        runCatching { WebCookies.expireOnMain(listOf("https://$host/login/", "https://$host/"), host, listOf("/")) { done() } }.onFailure { done() }
+        runCatching { WebCookies.expireOnMain(listOf("https://$host/login/", "https://$host/"), ticketCookieDomain(region), listOf("/")) { done() } }.onFailure { done() }
     }
+
+    internal fun ticketCookieDomain(region: String): String = if (region == "cn") ".battlenet.com.cn" else host(region)
 
     /**
      * Opens [url] again after the game-ticket login's cookies are gone, unless the sign-in screen has
@@ -194,11 +246,16 @@ object BattleNetAuth {
     }
 
     private val CN_SIGN_IN_URLS = listOf("https://account.battlenet.com.cn/", "https://www.battlenet.com.cn/", "https://battlenet.com.cn/")
+    private val NTES_SIGN_IN_URLS = listOf("https://oauth.g.mkey.163.com/", "https://g.mkey.163.com/", "https://login.163.com/", "https://reg.163.com/")
 
     internal fun forget(done: () -> Unit) {
         runCatching {
             WebCookies.expireOnMain(SIGN_IN_URLS, ".battle.net", listOf("/")) {
-                runCatching { WebCookies.expireOnMain(CN_SIGN_IN_URLS, ".battlenet.com.cn", listOf("/")) { done() } }.onFailure { done() }
+                runCatching {
+                    WebCookies.expireOnMain(CN_SIGN_IN_URLS, ".battlenet.com.cn", listOf("/")) {
+                        runCatching { WebCookies.expireOnMain(NTES_SIGN_IN_URLS, ".163.com", listOf("/")) { done() } }.onFailure { done() }
+                    }
+                }.onFailure { done() }
             }
         }.onFailure { done() }
     }
@@ -238,10 +295,25 @@ object BattleNetAuth {
         return written
     }
 
-    /** The ticket a launch writes: the one kept for the game's code, else the newest kept. */
-    fun launchTicket(context: Context, code: String): String? = account(context)?.let { launchTicket(it, code) }
+    private fun ticketKey(region: String, code: String): String = "${region.lowercase(Locale.ROOT)}:$code"
+
+    private fun ticketCode(key: String): String = if (':' in key) key.substringAfter(':') else key
+
+    /** The ticket kept for [code] in [region], if one exists in that region. */
+    fun ticket(account: Account, region: String, code: String): Pair<String, Long>? {
+        val want = region.lowercase(Locale.ROOT)
+        return account.tickets.entries.firstOrNull { (key, value) ->
+            regionOf(value.first) == want && ticketCode(key).equals(code, ignoreCase = true)
+        }?.value
+    }
+
+    /** The ticket a launch writes: the one kept for the game's code in its region, else the newest kept in that region. */
+    fun launchTicket(context: Context, code: String): String? = account(context)?.let { launchTicket(it, code, it.region) }
 
     /** From an account already read, so a launch never mixes one account's profile with another's ticket. */
-    fun launchTicket(account: Account, code: String): String? =
-        (account.tickets[code] ?: account.tickets.values.maxByOrNull { it.second })?.first
+    fun launchTicket(account: Account, code: String, region: String = account.region): String? {
+        val want = region.lowercase(Locale.ROOT)
+        return ticket(account, want, code)?.first
+            ?: account.tickets.values.filter { regionOf(it.first) == want }.maxByOrNull { it.second }?.first
+    }
 }

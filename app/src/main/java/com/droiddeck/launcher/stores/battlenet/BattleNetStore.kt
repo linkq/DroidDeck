@@ -169,14 +169,26 @@ object BattleNetBackend : StoreBackend {
     /** Whether a game installed by the store engine still needs its own ticket. */
     fun needsTicket(context: Context, game: InstalledStoreGame): Boolean {
         if (game.sidecar.extra[BattleNetDownload.PRODUCT].isNullOrEmpty()) return false
-        val code = BattleNet.title(game.sidecar.id)?.code ?: return false
-        val account = BattleNetAuth.account(context) ?: return true
-        return code !in account.tickets
+        val account = BattleNetAuth.account(context)
+        val region = ticketRegion(context, game)
+        val code = ticketCode(context, game, region) ?: return false
+        if (account == null) return true
+        return BattleNetAuth.ticket(account, region, code) == null
     }
 
     fun signInFor(context: Context, game: InstalledStoreGame) {
-        val code = BattleNet.title(game.sidecar.id)?.code ?: return
-        open(context, code)
+        val region = ticketRegion(context, game)
+        val code = ticketCode(context, game, region) ?: return
+        open(context, code, region)
+    }
+
+    private fun ticketCode(context: Context, game: InstalledStoreGame, region: String = ticketRegion(context, game)): String? =
+        BattleNet.title(game.sidecar.id)?.let { BattleNet.identity(it, region).code }
+
+    private fun ticketRegion(context: Context, game: InstalledStoreGame): String {
+        val branch = game.sidecar.extra[BattleNetDownload.REGION]?.lowercase()
+        return branch?.takeIf { it in setOf("us", "eu", "kr", "cn") }
+            ?: BattleNetAuth.account(context)?.region ?: BattleNetAuth.signInRegion(context)
     }
 
     override fun signIn(context: Context) {
@@ -184,8 +196,11 @@ object BattleNetBackend : StoreBackend {
         open(context, null)
     }
 
-    private fun open(context: Context, code: String?) {
-        val region = BattleNetAuth.account(context)?.region ?: BattleNetAuth.defaultRegion()
+    private fun open(
+        context: Context,
+        code: String?,
+        region: String = BattleNetAuth.account(context)?.region ?: BattleNetAuth.signInRegion(context),
+    ) {
         context.startActivity(
             android.content.Intent(context, com.droiddeck.launcher.stores.StoreLoginActivity::class.java)
                 .putExtra(com.droiddeck.launcher.stores.StoreLoginActivity.EXTRA_STORE, store.id)
@@ -266,24 +281,27 @@ object BattleNetBackend : StoreBackend {
         } + adoptedInstalls(context)).distinctBy { it.folder.absolutePath }
 
     /** The sidecar the store engine keeps for a game the Agent lists, and its folder: the game's own or the root above. */
-    private fun adoption(game: BattleNet.Game): Pair<StoreGameSidecar, java.io.File>? =
+    private fun adoption(context: Context, game: BattleNet.Game): Pair<StoreGameSidecar, java.io.File>? =
         generateSequence(game.folder) { it.parentFile }.take(2).firstNotNullOfOrNull { folder ->
             // The one rule for hiding the Agent's entry and for publishing the engine's: a finished
             // or updating record of this game. A record of an install that never finished hides nothing.
             StoreGameSidecar.read(folder)?.takeIf {
-                it.store == store && BattleNet.title(it.id)?.code == game.title.code && (it.isInstalled || it.state == StoreGameSidecar.STATE_UPDATING)
+                it.store == store && (it.isInstalled || it.state == StoreGameSidecar.STATE_UPDATING) &&
+                    (BattleNet.sameTitle(it.id, game.uid) ||
+                        BattleNet.registrationsIn(context, folder).orEmpty()
+                            .any { (_, title) -> title.code == game.code && BattleNet.sameTitle(it.id, title.uid) })
             }?.let { it to folder }
         }
 
     /** Whether the store engine installed or adopted this game the Agent lists (its sidecar names this game, not just the store). */
-    internal fun adopted(game: BattleNet.Game): Boolean = adoption(game) != null
+    internal fun adopted(context: Context, game: BattleNet.Game): Boolean = adoption(context, game) != null
 
-    internal fun adoptedFolder(game: BattleNet.Game): java.io.File? = adoption(game)?.second
+    internal fun adoptedFolder(context: Context, game: BattleNet.Game): java.io.File? = adoption(context, game)?.second
 
     /** Adopted games live where the Agent put them, outside the store folders the folder scans walk. */
     internal fun adoptedInstalls(context: Context): List<InstalledStoreGame> {
         if (!BattleNet.installed(context)) return emptyList()
-        return BattleNet.games(context).mapNotNull(::adoption).map { (sidecar, folder) -> InstalledStoreGame(sidecar, folder) }
+        return BattleNet.games(context).mapNotNull { adoption(context, it) }.map { (sidecar, folder) -> InstalledStoreGame(sidecar, folder) }
     }
 
     override fun loadShelves(context: Context, force: Boolean) {
@@ -327,9 +345,9 @@ object BattleNetBackend : StoreBackend {
 
     /** The one rule for who owns a folder: the engine does when it holds a finished or updating record of this store; anything else is the Agent's. */
     internal fun engineOwned(folder: File, gameId: String): Boolean {
-        val code = BattleNet.title(gameId)?.code ?: return false
+        BattleNet.title(gameId) ?: return false
         return StoreGameSidecar.read(folder)?.let {
-            it.store == store && BattleNet.title(it.id)?.code == code && (it.isInstalled || it.state == StoreGameSidecar.STATE_UPDATING)
+            it.store == store && BattleNet.sameTitle(it.id, gameId) && (it.isInstalled || it.state == StoreGameSidecar.STATE_UPDATING)
         } == true
     }
 
@@ -339,7 +357,7 @@ object BattleNetBackend : StoreBackend {
     }
 
     fun installed(context: Context): List<BattleNet.Game> =
-        if (BattleNet.installed(context)) BattleNet.games(context).filterNot(::adopted) else emptyList()
+        if (BattleNet.installed(context)) BattleNet.games(context).filterNot { adopted(context, it) } else emptyList()
 
     fun installedGames(context: Context): List<InstalledStoreGame> = installed(context).map { game ->
         val art = BattleNet.art(context, game.title)
