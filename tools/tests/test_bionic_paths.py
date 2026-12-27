@@ -149,6 +149,24 @@ class ToolArguments(unittest.TestCase):
         result = subprocess.run(['sh', '-c', script], env=env, text=True, capture_output=True, check=True)
         self.assertEqual(['BANNER_AUDIO_DIRECT_MIC=1', 'BANNER_AUDIO_DIRECT_MS=60'], result.stdout.split())
 
+    def test_audio_timing_survives_bionic_env_scrub(self):
+        text = LAUNCH.read_text()
+        block = text[text.index('KEEP="'):text.index('export PATH=/system/bin')]
+        script = block + 'env | grep -E "^(BANNER_AUDIO_DIRECT_[^=]*|PULSE_LATENCY_MSEC|OTHER)=" | sort\n'
+        env = {
+            'PATH': os.environ['PATH'],
+            'DROIDDECK_BIONIC_KEEP': 'PATH',
+            'AUDIO_DIRECT_PERIOD_MS': '20',
+            'AUDIO_DIRECT_MS': '120',
+            'PULSE_LATENCY_MSEC': '120',
+            'OTHER': 'x',
+        }
+        result = subprocess.run(['sh', '-c', script], env=env, text=True, capture_output=True, check=True)
+        self.assertEqual(
+            ['BANNER_AUDIO_DIRECT_MS=120', 'BANNER_AUDIO_DIRECT_PERIOD_MS=20', 'PULSE_LATENCY_MSEC=120'],
+            result.stdout.split(),
+        )
+
 
     def test_original_xbox_switches_reach_wine(self):
         game_env = runpy.run_path(str(BIN / 'droiddeck-game-env'))
@@ -229,6 +247,7 @@ class StartFolder(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp(prefix='start folder ')).resolve()
         self.addCleanup(shutil.rmtree, self.root)
         self.game = self.root / 'root/Quantum Break'
+        self.extra = {}
         self.exe = self.game / 'dx11/QuantumBreak.exe'
         self.exe.parent.mkdir(parents=True)
         self.tool, self.started = self.root / 'tool', self.root / 'started'
@@ -254,7 +273,7 @@ class StartFolder(unittest.TestCase):
     def start(self, verb, program, android):
         self.started.unlink(missing_ok=True)
         env = {'PATH': '/usr/bin:/bin', 'HOME': str(self.root), 'DDNATV_ROOT': str(self.root), 'PROGRAM': android,
-               'DDNATV_BINDS': f'{self.root}:{self.root}', 'STEAM_COMPAT_DATA_PATH': '/compat'}
+               'DDNATV_BINDS': f'{self.root}:{self.root}', 'STEAM_COMPAT_DATA_PATH': '/compat', **self.extra}
         run = subprocess.run(['bash', str(self.tool / 'proton'), verb, program], cwd=self.game, env=env,
                              capture_output=True, text=True, timeout=60)
         log = self.root / 'compat/droiddeck-bionic.log'
@@ -267,6 +286,15 @@ class StartFolder(unittest.TestCase):
                                        ('waitforexitandrun', 'X:\\Game.exe', 'X:\\Game.exe')):
             with self.subTest(verb=verb, program=program):
                 self.assertEqual([str(self.game)], self.start(verb, program, android))
+
+    def test_the_idle_yield_sleep_is_on_unless_the_player_sets_it(self):
+        shown, linker = self.root / 'throttle', self.root / 'linker'
+        linker.write_text(linker.read_text().replace('exit 0', f'echo "$WINE_SLEEP0_THROTTLE" > {shlex.quote(str(shown))}; exit 0'))
+        for given, expected in (({}, '1500,50,10,500'), ({'WINE_SLEEP0_THROTTLE': '0'}, '0')):
+            with self.subTest(given=given):
+                self.extra = given
+                self.start('waitforexitandrun', '/root/Quantum Break/dx11/QuantumBreak.exe', str(self.exe))
+                self.assertEqual(expected, shown.read_text().strip())
 
 
 class DirectController(unittest.TestCase):
@@ -955,6 +983,142 @@ class UserProfiles(unittest.TestCase):
         self.assertTrue((self.users / 'xuser').is_symlink())
         self.assertEqual('steamuser', os.readlink(self.users / 'xuser'))
         self.assertEqual('cloud', (self.users / 'steamuser/Saved Games/Hades II/Profile1.sav').read_text())
+
+
+class WaitForPrograms(unittest.TestCase):
+    """launch.sh's last wait, once the program Steam started has ended and left a game running."""
+
+    LISTEN = 'while read -r line; do eval "$line"; echo; done'
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.compat = Path(self.tmp.name) / 'compatdata/489830'
+        self.searched = Path(self.tmp.name) / 'searched'
+        self.searched.touch()
+
+    def program(self, name='SkyrimSE.exe', compat=None):
+        """A process of the prefix with this name, which runs the shell commands it is told."""
+        process = subprocess.Popen(['sh', '-c', self.LISTEN],
+                                   env=dict(os.environ, WINEPREFIX=f'{compat or self.compat}/pfx', LISTEN=self.LISTEN),
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+        self.addCleanup(process.__exit__, None, None, None)
+        self.addCleanup(process.kill)
+        self.rename(process, name)
+        return process
+
+    def tell(self, process, command):
+        process.stdin.write(command + '\n')
+        process.stdout.readline()
+
+    def rename(self, process, name):
+        self.tell(process, f'printf %s {shlex.quote(name)} > /proc/$$/comm')
+
+    def end(self, process):
+        process.kill()
+        process.wait()
+
+    def wait(self, stubs=''):
+        """Starts the wait. Each call of the result lets it go one round further (its sleep holds it until then), after
+        a shell command if one is given, and says whether it is still 'running' or 'ended'."""
+        text = LAUNCH.read_text()
+        ready = 'prefix ready"\n}\n'
+        functions = text[text.index(ready) + len(ready):text.index('stop_wine() {')]
+        functions += text[text.index('game_pids() {'):text.index("# The game's windows go straight")]
+        loop = next(line for line in text.splitlines() if line.startswith('while ') and 'programs_left; do sleep 2' in line)
+        script = functions + ('tr() { echo >> "$SEARCHED"; command tr "$@"; }\n'
+                              'sleep() { echo running; read -r then; eval "$then"; }\n'
+                              'comm=skse64_loader.e; GT=; true & WP=$!; wait $WP\n') + stubs + loop + '\necho ended\n'
+        shell = subprocess.Popen(['sh', '-c', script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
+                                 env=dict(os.environ, COMPAT=str(self.compat), SEARCHED=str(self.searched)))
+        self.addCleanup(shell.__exit__, None, None, None)
+        self.addCleanup(shell.kill)
+        rounds = iter(shell.stdout.readline, '')
+        waiting = []
+
+        def next_round(then=''):
+            if waiting:
+                shell.stdin.write(then + '\n')
+            waiting[:] = [next(rounds).strip()]
+            return waiting[0]
+        return next_round
+
+    def searches(self):
+        return len(self.searched.read_text())
+
+    def test_a_running_program_is_searched_for_once(self):
+        for name in ('SkyrimSE.exe', 'Game (1) b.exe', 'linker64'):
+            with self.subTest(name=name):
+                game = self.program(name)
+                next_round = self.wait()
+                self.assertEqual('running', next_round())
+                first = self.searches()
+                self.assertGreater(first, 0)
+                self.assertEqual(['running'] * 5, [next_round() for _ in range(5)])
+                self.assertEqual(first, self.searches())
+                self.end(game)
+                self.assertEqual('ended', next_round())
+
+    def test_nothing_running_ends_the_wait(self):
+        self.program(compat='/another/prefix')
+        self.program('services.exe')
+        self.assertEqual('ended', self.wait()())
+
+    def test_a_program_that_ended_but_was_not_reaped_does_not_count(self):
+        game = self.program()
+        next_round = self.wait()
+        self.assertEqual('running', next_round())
+        game.kill()
+        os.waitid(os.P_PID, game.pid, os.WEXITED | os.WNOWAIT)
+        self.assertEqual('ended', next_round())
+
+    def test_the_wait_goes_on_for_another_program_whichever_ends_first(self):
+        for order in (0, 1), (1, 0):
+            with self.subTest(order=order):
+                programs = self.program('launcher.exe'), self.program()
+                next_round = self.wait()
+                self.assertEqual('running', next_round())
+                self.end(programs[order[0]])
+                self.assertEqual(['running'] * 2, [next_round(), next_round()])
+                self.end(programs[order[1]])
+                self.assertEqual('ended', next_round())
+
+    def test_a_new_name_is_looked_at_again(self):
+        process = self.program('linker64')
+        next_round = self.wait()
+        self.assertEqual('running', next_round())
+        self.rename(process, 'CrBrowserMain')
+        self.assertEqual('running', next_round())
+        self.rename(process, 'explorer.exe')
+        self.assertEqual('ended', next_round())
+
+    def test_a_name_taken_during_the_search_is_looked_at_again(self):
+        process = self.program('linker64')
+        next_round = self.wait('exec 3<&0; read() { command read "$@" || return; '
+                               f'[ "$2 $q$held" = "c {process.pid}" ] || return 0; '
+                               'held=1; echo name checked; command read -r go <&3; }\n')
+        self.assertEqual('name checked', next_round())
+        self.rename(process, 'services.exe')
+        self.assertEqual('running', next_round())
+        self.assertEqual('ended', next_round())
+
+    def test_a_program_that_starts_another_outside_the_prefix_does_not_count(self):
+        process = self.program()
+        next_round = self.wait()
+        self.assertEqual('running', next_round())
+        self.tell(process, 'exec env -u WINEPREFIX sh -c "echo; $LISTEN"')
+        self.rename(process, 'SkyrimSE.exe')
+        self.assertEqual('ended', next_round())
+
+    def test_a_later_process_with_the_same_number_does_not_count(self):
+        game = self.program()
+        time.sleep(.05)  # start times in /proc have a resolution of 10 ms
+        other = self.program(compat='/another/prefix')
+        next_round = self.wait()
+        self.assertEqual('running', next_round())
+        self.end(game)
+        environment = Path(f'/proc/{other.pid}/stat').read_text().split()[-3]
+        self.assertEqual('ended', next_round(f'LEFT="{other.pid} ${{LEFT#* }}"; LEFT="${{LEFT% *}} {environment}"'))
 
 
 class InterruptedPrefixSetup(unittest.TestCase):

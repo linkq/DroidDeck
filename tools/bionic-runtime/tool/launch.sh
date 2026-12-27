@@ -41,12 +41,12 @@ for v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
     ANDROID_*|BOOTCLASSPATH|DEX2OATBOOTCLASSPATH|SYSTEMSERVERCLASSPATH|EXTERNAL_STORAGE|ASEC_MOUNTPOINT) ;;
     FAKE_*|SDL_*|DD_WIDTH|DD_HEIGHT|DD_VK_DRIVER|WINEDLLOVERRIDES|WINEPATH) ;;
     DISPLAY|GAMESCOPE_WAYLAND_DISPLAY|GAMESCOPE_WSI_ENSURE_MIN_IMAGE_COUNT|FEX_*) ;;
-    TU_DEBUG|FD_DEV_FEATURES|MESA_NO_ERROR|DXVK_CONFIG|DXVK_HUD|DROIDDECK_FORCE_SSBS|DROIDDECK_NO_STEAM|BANNER_AUDIO_DIRECT_*) ;;
+    TU_DEBUG|FD_DEV_FEATURES|MESA_NO_ERROR|DXVK_CONFIG|DXVK_HUD|DROIDDECK_FORCE_SSBS|DROIDDECK_NO_STEAM|BANNER_AUDIO_DIRECT_*|PULSE_LATENCY_MSEC) ;;
     mesa_glthread|vblank_mode|ZINK_*|GALLIUM_HUD|GALLIUM_THREAD) ;;
     DD_SYNC|DD_FSYNC_FIRST|DD_SYNC_FALLBACK|PROTON_NO_ESYNC|PROTON_NO_FSYNC|PROTON_NO_NTSYNC|WINEESYNC|DD_SEMPOOL) ;;
     PROTON_USE_D7VK) ;;
     XODUS_*|RUST_LOG) ;;
-    WINE_OFFSCREEN_CHECK_MS|WINE_CPU_TOPOLOGY|WINE_LARGE_ADDRESS_AWARE|WINESTEAMNOEXEC|TZ|WINE_HOST_TZ) ;;
+    WINE_SLEEP0_THROTTLE|WINE_SLEEP0_THROTTLE_SKIP|WINE_OFFSCREEN_CHECK_MS|WINE_CPU_TOPOLOGY|WINE_LARGE_ADDRESS_AWARE|WINESTEAMNOEXEC|TZ|WINE_HOST_TZ) ;;
     DXVK_LOG_LEVEL|DXVK_HDR|VKD3D_DEBUG|VKD3D_SHADER_DEBUG) ;;
     DXVK_LOG_PATH|VKD3D_LOG_FILE|MESA_LOG_FILE|WINEDEBUG) ;;
     DROIDDECK_GPU_LOAD|DROIDDECK_GPU_LOAD_DIR|DROIDDECK_VRAM_CAP|DROIDDECK_VRAM_CAP_MB|DROIDDECK_DISPLAY_DRIVER) ;;
@@ -142,6 +142,9 @@ export HODLL=libwow64fex.dll WINEDEBUG=${WINEDEBUG:-err+all,fixme-all}
 # The network adapter list (GetAdaptersAddresses) from the layer's getifaddrs code: its default if_nameindex code never
 # answered here, and the Paradox Launcher (Europa Universalis IV) waited on it forever.
 export WINE_NEW_NDIS=${WINE_NEW_NDIS:-1}
+# A game that waits for its next frame by calling Sleep(0) in a loop keeps a core busy. This Wine sleeps 250 us per
+# call only after 50000 such calls in a row, which a 60 fps wait never reaches; here 50 us after 1500. 0 turns it off.
+export WINE_SLEEP0_THROTTLE=${WINE_SLEEP0_THROTTLE:-1500,50,10,500}
 export XENVIRONMENT=$TOOL/bionic/Xdefaults
 # The adapter's Wayland swapchain gets its buffers back from gamescope later than DroidDeck-Proton's Turnip does;
 # with gamescope's default three images the game waits for one about a fifth of the time at high frame rates.
@@ -152,9 +155,11 @@ case "${vk_x11_strict_image_count:-}" in
 esac
 # FEX: DroidDeck-Proton's defaults (its share/fex-emu/Config.json: x87 in 64-bit precision, TSO without the vector
 # and memcpy parts); droiddeck-game-env's per-game choices (FEX_* in the environment, e.g. .NET, Unity) win.
+# Code a game writes at run time is not cached: it rarely matches at the next launch, and every process loads its index.
 export FEX_TSOENABLED=${FEX_TSOENABLED:-1} FEX_VECTORTSOENABLED=${FEX_VECTORTSOENABLED:-0} \
   FEX_MEMCPYSETTSOENABLED=${FEX_MEMCPYSETTSOENABLED:-0} FEX_HALFBARRIERTSOENABLED=${FEX_HALFBARRIERTSOENABLED:-1} \
-  FEX_X87REDUCEDPRECISION=${FEX_X87REDUCEDPRECISION:-1} FEX_MULTIBLOCK=${FEX_MULTIBLOCK:-1} FEX_MAXINST=${FEX_MAXINST:-500} FEX_DISKCACHE=${FEX_DISKCACHE:-1}
+  FEX_X87REDUCEDPRECISION=${FEX_X87REDUCEDPRECISION:-1} FEX_MULTIBLOCK=${FEX_MULTIBLOCK:-1} FEX_MAXINST=${FEX_MAXINST:-500} FEX_DISKCACHE=${FEX_DISKCACHE:-1} \
+  FEX_DISKCACHEANONCACHING=${FEX_DISKCACHEANONCACHING:-0}
 echo "fex $(env | grep '^FEX_' | sort | tr '\n' ' ')"
 echo "sync ntsync=$WINENTSYNC esync=$WINEESYNC ssbs=${WINE_FORCE_SSBS:-0} tu_debug=${TU_DEBUG:-} kept=$(echo $KEEP)"
 export WINESTEAMCLIENTPATH64=$ROOTFS/root/.local/share/Steam/androidarm64/libsteamclient.so
@@ -485,17 +490,36 @@ setup_prefix() {
   echo "$(date +%H:%M:%S) prefix ready"
 }
 
+process_id() { # ID = number, name, start time and environment address (an exec moves it) of process $1, empty once it
+  # ended (a zombie too); starts no program
+  local s
+  ID=
+  read -r s 2>/dev/null < "/proc/$1/stat" || return
+  set -- "${s%) *})" ${s##*) }
+  case "$2" in [ZXx]) return ;; esac
+  [ -n "${21}" ] && ID="$1 ${21} ${49}"
+}
+
+# The program programs_left found last. A search starts tr and grep per process, on the game's cores, and runs again only
+# once this program ended, started another in its place or changed its name (Wine's services start under their loader's).
+LEFT=
 programs_left() { # a program of this prefix is still running, apart from Wine's own services and this script's helpers
+  if [ -n "$LEFT" ]; then
+    process_id "${LEFT%% *}"
+    [ "$ID" = "$LEFT" ] && return 0
+    LEFT=
+  fi
   for p in /proc/[0-9]*; do
     q=${p#/proc/}
     [ -O "$p" ] || continue
     [ "$q" = "$$" ] || [ "$q" = "${GT:-x}" ] && continue
+    process_id "$q" # before the name is checked: a service that takes its name in between must not be kept
     c=; read -r c < "$p/comm" 2>/dev/null
     case "$c" in
       ""|wineserver|services.exe|winedevice.exe|plugplay.exe|explorer.exe|svchost.exe|rpcss.exe|conhost.exe|start.exe|\
       winemenubuilder|wineboot.exe|tabtip.exe) continue ;;
     esac
-    tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qx "WINEPREFIX=$COMPAT/pfx" && return 0
+    tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qx "WINEPREFIX=$COMPAT/pfx" && LEFT=$ID && return 0
   done
   return 1
 }
@@ -570,10 +594,11 @@ prepare_prefix
 # kills this script, so the stamp was never current and every launch threw the cache away.
 fexid=$(cat "$F/lib/wine/aarch64-windows/libarm64ecfex.dll" "$F/lib/wine/aarch64-windows/libwow64fex.dll" \
   "$F/lib/wine/aarch64-unix/libarm64ecfex.so" "$F/lib/wine/aarch64-unix/libwow64fex.so" 2>/dev/null | md5sum | cut -c1-16)
+[ "$FEX_DISKCACHEANONCACHING" = 0 ] && fexid=$fexid-files
 rm -f "$COMPAT/pfx/.droiddeck-fex-cache"
 if [ -z "${FEX_DISKCACHEPATH:-}" ]; then
   for u in "$COMPAT/pfx/drive_c/users"/*; do
-    [ -L "$u" ] && continue
+    [ "$verb" = runinprefix ] || [ -L "$u" ] && continue
     for c in "$u/AppData/Local/fex-emu/DiskCache-"*; do
       [ -d "$c" ] && [ "${c##*/}" != "DiskCache-$fexid" ] && rm -rf "$c" && echo "$(date +%H:%M:%S) FEX code cache ${c##*/} of ${u##*/} removed (another FEX build)"
     done

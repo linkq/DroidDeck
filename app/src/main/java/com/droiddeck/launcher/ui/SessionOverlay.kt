@@ -51,6 +51,7 @@ import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
@@ -201,6 +202,7 @@ internal val SessionDrawerPage.title: Int get() = when (this) {
     SessionDrawerPage.VR -> R.string.drawer_page_vr
     SessionDrawerPage.EFFECTS -> R.string.drawer_page_effects
     SessionDrawerPage.GAMES -> R.string.drawer_page_game
+    SessionDrawerPage.TASKS -> R.string.drawer_page_tasks
     SessionDrawerPage.ACHIEVEMENTS -> R.string.achievements_title
     SessionDrawerPage.AGENT -> R.string.rail_agent
     SessionDrawerPage.SESSION -> R.string.mode_session
@@ -216,6 +218,7 @@ internal val SessionDrawerPage.icon get() = when (this) {
     SessionDrawerPage.VR -> VrHeadsetIcon
     SessionDrawerPage.EFFECTS -> Icons.Outlined.AutoFixHigh
     SessionDrawerPage.GAMES -> Icons.Outlined.Layers
+    SessionDrawerPage.TASKS -> Icons.Outlined.Memory
     SessionDrawerPage.ACHIEVEMENTS -> Icons.Outlined.EmojiEvents
     SessionDrawerPage.AGENT -> Icons.Outlined.Terminal
     SessionDrawerPage.SESSION -> Icons.Outlined.Settings
@@ -275,6 +278,8 @@ class DrawerActions(
     val oscMode: String,
     val suspendPolicy: String,
     val steamDownloadsInBackground: Boolean = false,
+    val adaptiveDelay: Int = 0,
+    val adaptiveLowMemory: Boolean = true,
     val diskSpill: Boolean = false,
     val micAvailable: Boolean = false,
     val micEnabled: Boolean = false,
@@ -381,6 +386,8 @@ class DrawerActions(
     val onAirTriggerLed: (AirTriggerLed) -> Unit = {},
     val onSuspendPolicy: (String) -> Unit,
     val onSteamDownloadsInBackground: (Boolean) -> Unit = {},
+    val onAdaptiveDelay: (Int) -> Unit = {},
+    val onAdaptiveLowMemory: (Boolean) -> Unit = {},
     val onDiskSpill: (Boolean) -> Unit = {},
     val onBackActionsInverted: (Boolean) -> Unit,
     val lowLatency: Boolean = SessionPrefs.LOW_LATENCY_DEFAULT,
@@ -759,6 +766,7 @@ internal fun SessionDrawer(open: Boolean, requestedPage: SessionDrawerPage, cont
                         SessionDrawerPage.DISPLAY -> DrawerDisplayPage(host, a, track)
                         SessionDrawerPage.EFFECTS -> ScreenEffectsGroup(host, a, track)
                         SessionDrawerPage.GAMES -> DrawerGamePage(host, a, track)
+                        SessionDrawerPage.TASKS -> TasksPage { key -> focus.track(page, key) }
                         SessionDrawerPage.VR -> DrawerVrPage(host, a, glasses, glassesSettings, track)
                         SessionDrawerPage.SESSION -> DrawerSessionPage(host, a, track) { app ->
                             host.open = null
@@ -1278,6 +1286,9 @@ private fun DrawerSessionPage(host: MenuHost, a: DrawerActions, track: (String) 
             host, "background-downloads", stringResource(R.string.mode_background_downloads),
             stringResource(R.string.mode_background_downloads_hint), a.steamDownloadsInBackground,
             chipModifier = track("background-downloads"), onChange = a.onSteamDownloadsInBackground,
+        )
+        if (a.steam) AdaptiveSuspendRows(
+            host, a.snapshotsOn, a.adaptiveDelay, a.adaptiveLowMemory, a.onAdaptiveDelay, a.onAdaptiveLowMemory, track,
         )
         if (SessionPrefs.DISK_SPILL_AVAILABLE && (a.suspendPolicy != SessionPrefs.SUSPEND_NEVER || a.diskSpill)) ToggleRow(
             host, "disk-spill", stringResource(R.string.mode_disk_spill),
@@ -1879,7 +1890,7 @@ internal fun secondScreenModes(none: Boolean, deckPad: Boolean, sessionPanels: B
         (if (deckPad) listOf(SecondScreenMode.DECK_CONTROLS) else emptyList()) + listOf(SecondScreenMode.CUSTOM_CONTROLS) +
         (if (sessionPanels) SecondScreenMode.dashboardPanels else emptyList()) +
         (if (sessionPanels && steam) listOf(SecondScreenMode.STEAM_QAM, SecondScreenMode.ART) else emptyList()) +
-        (if (sessionPanels) listOf(SecondScreenMode.GUIDES, SecondScreenMode.MIRROR, SecondScreenMode.COMPANION) else emptyList()) +
+        (if (sessionPanels) listOf(SecondScreenMode.GUIDES, SecondScreenMode.FILES, SecondScreenMode.MIRROR, SecondScreenMode.COMPANION) else emptyList()) +
         (if (desktop) listOf(SecondScreenMode.DESKTOP) else emptyList())
 
 private val DRAWER_MIN_WIDTH = 300.dp
